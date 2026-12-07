@@ -25,7 +25,7 @@ import javax.inject.Inject;
     enabledByDefault = false, isExternal = true
 )
 public class AccountStarterPlugin extends Plugin {
-    static final String version = "1.1.1";
+    static final String version = "1.1.6";
     static final String PREFIX = "<html>[<font color=#FF8FB1>irk</font>] ";
     @Inject private AccountStarterConfig config;
     @Inject private AccountStarterScript script;
@@ -58,7 +58,7 @@ public class AccountStarterPlugin extends Plugin {
         subscribers.add(eventBus.register(NpcDespawned.class, e -> EventLoop.signal(), 0f));
         script.run(config, this, itemManager);
         overlayManager.add(overlay);
-        subscribers.add(eventBus.register(GameTick.class, e -> { StateChanges.LOOT.changed(); StateChanges.OBJECTS.changed(); PatchSupport.clearResourceProbe(); script.onGameTick(e); EventLoop.signal(); }, 0f));
+        subscribers.add(eventBus.register(GameTick.class, e -> { StateChanges.LOOT.changed(); StateChanges.OBJECTS.changed(); PatchSupport.clearResourceProbe(); EventLoop.watch(); script.onGameTick(e); }, 0f));
     }
     @Override protected void shutDown() {
         subscribers.forEach(eventBus::unregister);
@@ -67,6 +67,7 @@ public class AccountStarterPlugin extends Plugin {
         PatchSupport.clearAttackObservation();
         StateChanges.SESSION.changed();
         overlayManager.remove(overlay);
+        EventLoop.clear();
         script.shutdown();
         Performance.enabled(false);
     }

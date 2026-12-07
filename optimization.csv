@@ -1,5 +1,5 @@
-Operation,Scenario,v1.0.8,v1.1.0,Reduction_percent,Evidence
-Full script cycles,6 seconds unchanged state zero execution time,20,10,50,Synthetic scheduler gate test; additional lightweight 100 ms gate invocations not counted
+Operation,Scenario,v1.0.8,v1.1.6,Reduction_percent,Evidence
+Full script cycles,6 seconds unchanged state zero execution time,20,20,0,v1.1.6 restores 300 ms fixed-delay cadence; event-gating reduction intentionally rolled back
 Wilderness predicate calls,10 identical routes of 100 tiles,1000,100,90,Synthetic route cache regression test; list equality comparisons remain
 Style enum/struct lookups,10 repeated reads of a four-style weapon category,60,6,90,Synthetic client proxy test; current style mode always read live
 Kit explicit sleepUntil call sites,Compiled Kit class,16,9,43.75,javap bytecode count; native helpers can block

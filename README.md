@@ -1,17 +1,47 @@
-# Account Starter 1.1.1 — consolidated local optimization release
+# Account Starter 1.1.6 — Warrior preparation and antique lamp hotfix
 
 Unofficial update of irkedMATT's Account Starter v1.0.2 (chsami/Microbot-Hub, BSD-2-Clause). Upstream revision: `91225bb92fcff0c578874181eb454404c7d3e735`. Built against the supplied Microbot 2.6.72 client and verified as Java 11 classfiles.
 
-## New in 1.1.1
+## New in 1.1.6
 
-- Recompiled `AccountStarterConfig` against the same `AccountStarterPlugin.version` constant as the descriptor. The settings description now displays **Version 1.1.1**. Original configuration keys remain unchanged.
+- Before the Warrior route (MBA progress 22/24), when idle, disable the native RuneLite Spellbook plugin and confirm that it is no longer active or enabled. This changes the plugin's enabled setting and does not restore it afterward.
+- Inspect equipment using `ItemManager.getItemStats` on the client thread. Remove non-weapon, non-ammunition equipment with a negative Magic attack bonus; preserve zero or positive bonuses. Check free inventory slots and confirm removal. If stats or removal cannot be verified, defer/fail through the existing quest recovery path rather than travel unprepared. Existing staff/rune selection and autocast handling remain in the quest combat path.
+- Antique lamps: detect the group 240 XP reward interface from its root/confirm/skill components. Select the configured skill by the current `InterfaceID.Xpreward` component (including the post-Sailing layout), not by icon text or obsolete child indexes. Separate selection from confirmation; never confirm a different named skill in a text confirmation dialogue. Keep the existing protected-skill guard.
+- Do not rub while a reward interface or dialogue is present. Limit Rub to two attempts per lamp activity, with a 3.5-second opening grace and a 30-second pause-aware deadline. After confirmation, wait for both the lamp count to decrease and the selected skill to gain at least the expected XP (500 for quest lamps, 150 for Gatherer lamps) before processing another lamp. Park unsuccessful attempts and log the state.
+- Offline checks cover all ten supported reward component IDs, the synthetic rub gate and XP/inventory evidence; actual reward widget behavior and pre-travel equipment changes still require in-game testing.
+
+## Retained verification and startup hotfixes (1.1.4–1.1.5)
+
+- During the Ranger stage, enforce the actual Stab combat option, preserve protected-skill checks, and retain the compatible weapon recovery logic.
+
+- Correct the invalid `invokeinterface` instruction used for static `List.of` in `MudfootActivity.weapon`.
+- Read the standalone quest progress varbit, not packed MBA_PRIMARY; confirmed by upstream Quest Helper `QuestVarbits.java`.
+- Verify every plugin class from the final JAR with `-Xverify:all` and reflection over declared constructors, methods and fields.
+- Reproduce the old JAR failure with the same linkage test and confirm the corrected JAR passes.
+
+- Restore the original 300 ms fixed-delay scheduler (no revision gate). All cache/event invalidation, LiveScene, pending interactions, banking, and quest-stage fixes remain.
+- Reset the startup tick baseline if the client tick counter goes backwards; retain the three-tick safety gate.
+- Log the last startup checkpoint, distinguish pause-all, human input, native readiness, login, break handling, account identity, camera/welcome, snapshot, planning and execution. Report the first observed MBA progress value from each session snapshot.
+- Log full stack traces for loop exceptions. Log and propagate an unchecked worker error (do not blindly resume unsafe actions). GameTick checks for prolonged lack of worker progress without dispatching actions.
+- The reported live freeze has not been reproduced; this is a targeted recovery and diagnostic hotfix, not a confirmed live resolution. If startup still stalls, share the worker-state or no-progress line and any error stack trace.
+
+## Retained v1.1.2 quest changes
+
+- Fix the reported loop at the RANGER stage of Mudfoot's Big Adventure. The quest now reconciles the saved activity with the live `VarbitID.MBA` (16779) before taking action. Value 8 requires Captain Harlan's quest conversation, even with a weapon equipped. The `WEAPON` stage no longer advances solely because of equipment.
+- Use published quest progress values 0–30 (even values) and the follower NPC ID encoded in the upper 16 bits of `FOLLOWER_NPC` to recover missing Mudfoot and route post-fight conversations. Preserve the previous outlaw's nearby loot during post-fight recovery. Unknown progress readings defer execution rather than invent a stage. Existing completion detection still uses RuneLite `QuestState.FINISHED`.
+- Continue an open quest conversation instead of starting another click sequence. Log observed MBA progress transitions and follower state to help diagnose live progression.
+- Quest progress and follower requirements cross-checked against the [Quest Helper Mudfoot implementation](https://github.com/Zoinkwiz/quest-helper/blob/master/src/main/java/com/questhelper/helpers/quests/mudfootsbigadventure/MudfootsBigAdventure.java) and `VarplayerRequirement`, plus the supplied client constants. Live quest completion has not been tested; the source reconstruction script has not undergone a full Gradle build.
+
+## Retained from 1.1.0–1.1.1
+
+- Recompiled `AccountStarterConfig` against the same `AccountStarterPlugin.version` constant as the descriptor. The settings description now displays **Version 1.1.6**. Original configuration keys remain unchanged.
 - Shared combat loot allowlist: 23 standard/combination/special rune IDs and Energy potion(3) (3010) and Energy potion(4) (3008), in addition to coins, feathers, eligible bones and recovered arrows. Ownership, reachability, inventory capacity, positive quantity and members-item exclusions are retained. The item allowlist does not bypass the F2P restriction.
 - Kit banking and equipment use bounded, session-aware pending confirmations. Re-evaluate current inventory quantities before each bank withdrawal, check item mode again before withdrawing, protect retained items and noted-item rules, and avoid re-opening an already-open bank. Equipment and bank confirmation paths use the shared PendingAction class. Native banking and walking calls may still block internally; shop and tutor dialogue confirmation waits remain.
 - Batch live combat mode, defensive-autocast mode and weapon category checks; cache static style enum/struct definitions by client/session/category, never cache the player's current combat mode. Avoid duplicating native combat-tab confirmation.
 - Non-blocking defensive attack and welcome-screen confirmation. Camera hold checks throttled to at most one per 600 ms of active time. Retain the original three-game-tick login settling guard rather than add another post-login sleep.
-- Coalesced event-gated scheduler: one native periodic future, a lightweight 100 ms gate, full cycle at least 300 ms after the preceding cycle completes when relevant events occurred, or a 600 ms fallback interval without changes (plus scheduling jitter). No concurrent action tasks. A quiet interaction without a matching event can wait longer for fallback than in 1.0.8.
+- Single native fixed-delay scheduler; the v1.1.0 event gate was reverted in v1.1.3. No concurrent action tasks.
 - Reuse the native Wilderness route check for identical route contents, session and predicate; revalidate mutated or new routes. Actual player Wilderness safety checks remain active every game tick.
-- Filter 13 additional NPC/object/loot query sites in the quest, reward, voucher and food-run activities to the local world view. Two Kit NPC query sites also use this filter. Existing quest-specific confirmation logic remains intact.
+- Filter 13 additional NPC/object/loot query sites in the quest, reward, voucher and food-run activities to the local world view. Two Kit NPC query sites also use this filter. Quest-specific confirmation logic is retained except for the targeted Mudfoot progression changes above.
 - Optional **Overlay > Performance diagnostics** reports aggregate operation counts and mean/max elapsed wall time every 30 seconds when enabled and the loop can report. Covers loop, snapshots, reachability, NPC candidate selection, combat style, kit, route checks and quest/food/reward/voucher activities. Disabled by default. These are elapsed timings including waits, not CPU measurements.
 
 ## Retained fixes from 1.0.3–1.0.8
@@ -20,7 +50,7 @@ Lamp skill/confirmation handling, focus Varbit verification and retry handling, 
 
 ## Installation
 
-Close Microbot; back up/remove the previous Account Starter JAR. Install `AccountStarter-1.1.1.jar` using your normal sideload process. Restart, enable only one version, and confirm the settings description and plugin descriptor both say 1.1.1. A Hub refresh can replace an unofficial local build.
+Close Microbot; back up/remove the previous Account Starter JAR. Install `AccountStarter-1.1.6.jar` using your normal sideload process. Restart, enable only one version, and confirm the settings description and plugin descriptor both say 1.1.6. A Hub refresh can replace an unofficial local build.
 
 ## Source and build
 
@@ -29,7 +59,7 @@ This ZIP includes all replacement Java sources, localized offline integration so
 With Python 3 and JDK 21:
 
 ```powershell
-python .\build.py C:\path\to\AccountStarterPlugin.jar C:\path\to\microbot-2.6.72.jar -o .\AccountStarter-1.1.1.jar
+python .\build.py C:\path\to\AccountStarterPlugin.jar C:\path\to\microbot-2.6.72.jar -o .\AccountStarter-1.1.6.jar
 ```
 
 To reconstruct conventional upstream Java sources from the pinned archive, run:
@@ -42,4 +72,6 @@ Or supply the pinned archive with `--archive C:\path\to\Microbot-Hub-91225bb92fc
 
 ## Verification and limitations
 
-See `verification.txt` and `optimization.csv`. The verified artifact contains 129 plugin classfiles, all major version 55, and passes the offline JVM, metadata, loot-rule, cache, route, pending-transaction and prior regression checks. Tests use synthetic data for state transitions; they do not prove live bank/widget interactions or real CPU/FPS/XP rates. Native WebWalker, certain bank helpers, quest and dialogue confirmations still have bounded synchronous waits. Their removal without live testing is not claimed. A real login/session and performance profile are required to establish full in-game correctness and determine whether further optimization is justified. No PR was created.
+See `verification.txt` and `optimization.csv`. The verified artifact contains 131 plugin classfiles, all major version 55, and passes the offline JVM, metadata, loot-rule, cache, route, pending-transaction and prior regression checks. Tests use synthetic data for state transitions; they do not prove live bank/widget interactions or real CPU/FPS/XP rates. Native WebWalker, certain bank helpers, quest and dialogue confirmations still have bounded synchronous waits. Their removal without live testing is not claimed. A real login/session and performance profile are required to establish full in-game correctness and determine whether further optimization is justified. No PR was created.
+
+The scheduler idle-cycle reduction from v1.1.0 is intentionally rolled back in v1.1.6. Reconstructed full upstream source requires the pinned archive; the supplied offline build script is the verified build path.

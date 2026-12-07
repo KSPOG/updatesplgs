@@ -309,7 +309,7 @@ public class Verify {
     static void consolidatedChecks() throws Exception {
         String descriptor=AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version();
         String info=AccountStarterConfig.class.getAnnotation(ConfigInformation.class).value();
-        check(descriptor.equals("1.1.1") && info.startsWith("<b>Version "+descriptor+"</b>"),"matching version metadata");
+        check(descriptor.equals("1.1.6") && info.startsWith("<b>Version "+descriptor+"</b>"),"matching version metadata");
         Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
         int[] runes={554,555,556,557,558,559,560,561,562,563,564,565,566,9075,21880,4694,4695,4696,4697,4698,4699,28929,30843};
         check(LootRules.RUNES.size()==runes.length,"rune allowlist size");
@@ -332,14 +332,16 @@ public class Verify {
         check(kit.prepare(List.of(),Set.of()).getKind()==Outcome.Kind.CONTINUE && steps.getInt(kit)==0,"pending kit does not consume steps");
         StateChanges.SESSION.changed();
         check(kit.prepare(List.of(),Set.of()).getKind()==Outcome.Kind.CONTINUE && pending.get(kit)==null && steps.getInt(kit)==0,"kit session cancellation");
-        // Scheduler gate is deterministic with a synthetic clock; no concurrent action workers.
-        check(EventLoop.due(false,0,0,0),"initial loop");
-        check(!EventLoop.due(true,299_000_000L,1,2),"event rate limit");
-        check(EventLoop.due(true,300_000_000L,1,2),"event wake");
-        check(!EventLoop.due(true,599_000_000L,1,1) && EventLoop.due(true,600_000_000L,1,1),"bounded fallback");
-        int runs=0;boolean started=false;long last=0;
-        for(long ms=0;ms<6000;ms+=100)if(EventLoop.due(started,ms*1_000_000-last,1,1)){runs++;started=true;last=ms*1_000_000;}
-        check(runs==10,"six-second idle scheduler model");
+        // A scheduled invocation always executes; no revision gate can suppress startup.
+        AtomicInteger runs=new AtomicInteger();
+        Runnable worker=EventLoop.wrap(()->{runs.incrementAndGet();EventLoop.stage("activity executing");});
+        for(int i=0;i<20;i++)worker.run();
+        check(runs.get()==20,"no suppressed scheduler invocations");
+        check(EventLoop.rebaseFirstTick(7,-1)==7 && EventLoop.rebaseFirstTick(3,100)==3 && EventLoop.rebaseFirstTick(8,7)==7,"tick baseline recovery");
+        AssertionError sample=new AssertionError("synthetic worker failure");
+        try{EventLoop.wrap(()->{throw sample;}).run();throw new IllegalStateException("worker failure swallowed");}
+        catch(AssertionError actual){check(actual==sample,"worker failure propagates visibly");}
+        EventLoop.clear();
         AtomicInteger routeReads=new AtomicInteger();WorldPoint safe=new WorldPoint(3200,3200,0),unsafe=new WorldPoint(3200,3600,0);
         java.util.function.Predicate<WorldPoint> wild=w->{routeReads.incrementAndGet();return w.equals(unsafe);};
         List<WorldPoint> route=new ArrayList<>(Collections.nCopies(100,safe));
@@ -368,8 +370,28 @@ public class Verify {
         category.set(2);types.invoke(null,client);check(enums.get()==4&&structs.get()==8,"weapon category invalidates style lookup");
         StateChanges.SESSION.changed();types.invoke(null,client);check(enums.get()==6&&structs.get()==12,"style session invalidation");
         Performance.enabled(false);check(Performance.LOOP.begin()==0,"diagnostics disabled fast path");
-        System.out.println("PASS: matching descriptor/config version 1.1.1; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.");
-        System.out.println("PASS: scheduler gate (20 -> 10 modeled loops/6s), route validation (1000 -> 100 predicate calls), style definitions (60 -> 6 enum/struct lookups), session invalidation and diagnostics fast path.");
+        System.out.println("PASS: matching descriptor/config version 1.1.6; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.");
+        System.out.println("PASS: fixed-delay worker (20/20 invocations), tick baseline recovery, fatal-error propagation, route validation (1000 -> 100 predicate calls), style definitions (60 -> 6 enum/struct lookups), session invalidation and diagnostics fast path.");
+    }
+    private static void questProgressChecks() {
+        final int[] stages={0,0,1,2,3,4,4,4,5,5,5,6,6,6,7,7};
+        final int[] routes={0,0,0,2,1,0,0,3,3,0,4,4,0,5,5,0};
+        for(int p=0;p<=30;p+=2) {
+            int state=net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.encode(p,0);
+            check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.stage(state)==stages[p/2],"quest stage "+p);
+            check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.route(state)==routes[p/2],"quest route "+p);
+        }
+        int early=net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.encode(6,net.runelite.api.gameval.NpcID.MBA_MUDFOOT_FOLLOWER);
+        check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.route(early)==0,"initial follower present");
+        for(int p:new int[]{16,22,28}) {
+            int following=net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.encode(p,net.runelite.api.gameval.NpcID.MBA_MUDFOOT_FOLLOWER_SPEAR);
+            check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.route(following)==0,"follower recovery complete "+p);
+            check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.lootStage(following)>0,"previous outlaw loot retained "+p);
+        }
+        check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.encode(9,0)==-1,"unknown intermediate progress");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.QuestProgress.encode(32,0)==-1,"completion handled by QuestState");
+        check(net.runelite.api.gameval.VarbitID.MBA==16779,"quest progress varbit");
+        System.out.println("PASS: all 16 published quest stages, 16 no-follower routes, 4 follower-present routes, post-fight loot preservation, unknown-state safety and MBA varbit ID.");
     }
     public static void main(String[] args)throws Exception {
         npcChecks();
@@ -379,16 +401,50 @@ public class Verify {
         pendingChecks();
         focusTransactions();
         consolidatedChecks();
+        questProgressChecks();
+        String[] labels={"Stab","Slash","Lunge","Block"}, types={"Accurate","Aggressive","Aggressive","Defensive"};
+        check(net.runelite.client.plugins.microbot.accountstarter.run.CombatStyle.stabIndex(labels,types,Set.of())==0,"exact Stab");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.CombatStyle.stabIndex(labels,types,Set.of(Skill.ATTACK))==-1,"protected Attack blocks Stab");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.CombatStyle.stabIndex(new String[]{"Slash","Stab"},new String[]{"Accurate","Aggressive"},Set.of())==1,"Stab not hardcoded index");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.CombatStyle.stabIndex(new String[]{"Slash"},new String[]{"Accurate"},Set.of())==-1,"no fallback to Slash");
+        System.out.println("PASS: exact Stab selection, nonzero index, protected XP and no Slash fallback.");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.required(22*4+2),"warrior travel preparation");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.required(24*4),"warrior resume preparation");
+        check(!net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.required(20*4),"mage unchanged");
+        check(!net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.required(26*4),"post fight unchanged");
+        for (net.runelite.api.EquipmentInventorySlot slot : net.runelite.api.EquipmentInventorySlot.values()) {
+            boolean armour = slot != net.runelite.api.EquipmentInventorySlot.WEAPON && slot != net.runelite.api.EquipmentInventorySlot.AMMO;
+            check(net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.negativeArmour(slot.getSlotIdx(),-1)==armour,"negative magic bonus "+slot);
+            check(!net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.negativeArmour(slot.getSlotIdx(),0),"neutral kept");
+            check(!net.runelite.client.plugins.microbot.accountstarter.run.WarriorPreparation.negativeArmour(slot.getSlotIdx(),1),"positive kept");
+        }
+        System.out.println("PASS: warrior stage gating and magic attack equipment filtering.");
+        Class<?> lamp=net.runelite.client.plugins.microbot.accountstarter.run.LampActivity.class;
+        java.lang.reflect.Method component=lamp.getMethod("component",Skill.class);
+        Map<Skill,Integer> rewardWidgets=Map.of(Skill.ATTACK,15728642,Skill.STRENGTH,15728643,Skill.RANGED,15728644,Skill.MAGIC,15728645,Skill.DEFENCE,15728646,Skill.HITPOINTS,15728648,Skill.PRAYER,15728649,Skill.MINING,15728657,Skill.FISHING,15728659,Skill.WOODCUTTING,15728662);
+        for (var entry:rewardWidgets.entrySet()) check(component.invoke(null,entry.getKey()).equals(entry.getValue()),"lamp widget "+entry.getKey());
+        var rub=lamp.getMethod("canRub",boolean.class,boolean.class,boolean.class,int.class);
+        for(int mask=0;mask<8;mask++) for(int tries=0;tries<4;tries++)
+            check(rub.invoke(null,(mask&1)!=0,(mask&2)!=0,(mask&4)!=0,tries).equals(mask==0&&tries<2),"lamp rub gate");
+        var award=lamp.getMethod("awardVerified",int.class,int.class,int.class,int.class,int.class);
+        check(award.invoke(null,ApTask.QUEST_LAMP_ID,100,600,4,3).equals(true),"antique lamp consumed +500 XP");
+        check(award.invoke(null,ApTask.QUEST_LAMP_ID,100,100,4,3).equals(false),"consumed without chosen XP");
+        check(award.invoke(null,ApTask.QUEST_LAMP_ID,100,600,4,4).equals(false),"XP without lamp consumption");
+        check(award.invoke(null,ApTask.QUEST_LAMP_ID,100,599,4,3).equals(false),"insufficient XP");
+        check(award.invoke(null,ApTask.LAMP_ID,100,250,1,0).equals(true),"gatherer lamp consumed +150 XP");
+        System.out.println("PASS: 10 live-client reward widget IDs, 32 synthetic rub-gate cases and 5 XP/inventory confirmation cases.");
         int count=0;
         try(JarFile jar=new JarFile(args[0])) {
             for(var entries=jar.entries();entries.hasMoreElements();) {
                 var e=entries.nextElement();String n=e.getName();
                 if(n.startsWith("net/runelite/client/plugins/microbot/accountstarter/")&&n.endsWith(".class")) {
-                    Class.forName(n.substring(0,n.length()-6).replace('/','.'),false,Verify.class.getClassLoader());count++;
+                    Class<?> type=Class.forName(n.substring(0,n.length()-6).replace('/','.'),false,Verify.class.getClassLoader());
+                    check(java.nio.file.Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath().equals(java.nio.file.Path.of(args[0]).toRealPath()), "class loaded from final JAR: " + n);
+                    type.getDeclaredConstructors(); type.getDeclaredMethods(); type.getDeclaredFields(); count++;
                 }
             }
         }
-        check(AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version().equals("1.1.1"),"version");
+        check(AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version().equals("1.1.6"),"version");
         Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
         check(LootRules.take(ItemID.FEATHER,5,c,false),"feathers");
         check(!LootRules.take(ItemID.FEATHER,0,c,false),"zero feathers");

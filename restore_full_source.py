@@ -111,7 +111,7 @@ def patch(root):
 
     private boolean busy() {'''),
     ])
-    # v1.1.1: pending interactions use the same transaction deadlines as the offline build.
+    # v1.1.6: pending interactions use the same transaction deadlines as the offline build.
     pending_import = sup + '\nimport net.runelite.client.plugins.microbot.accountstarter.PendingAction;'
     modify(p/'run/CombatActivity.java', [
         (sup, pending_import),
@@ -233,7 +233,22 @@ def patch(root):
     end = text.index('        return paint(graphics, v, compact, script.getHistoryLine());', start)
     text = text[:start] + '        PanelModel.View v = PatchSupport.overlayView(script);\n' + text[end:]
     path.write_text(text, encoding='utf-8')
-    modify(p/'AccountStarterScript.java', [('scheduledExecutorService.scheduleWithFixedDelay(this::loop, 0, 300, TimeUnit.MILLISECONDS)', 'scheduledExecutorService.scheduleWithFixedDelay(EventLoop.wrap(this::loop), 0, 100, TimeUnit.MILLISECONDS)')])
+    modify(p/'AccountStarterScript.java', [('scheduledExecutorService.scheduleWithFixedDelay(this::loop, 0, 300, TimeUnit.MILLISECONDS)', 'scheduledExecutorService.scheduleWithFixedDelay(EventLoop.wrap(this::loop), 0, 300, TimeUnit.MILLISECONDS)')])
+    modify(p/'AccountStarterScript.java', [
+        ('log.warn("Account Starter: loop error ({} in a row): {}", loopErrors, e.toString());', 'log.warn("Account Starter: loop error (full stack trace)", e);'),
+        ('        if (!super.run()) {', '        EventLoop.stage("waiting for Microbot readiness (pause, human input, blocking event or game state)");\n        if (!super.run()) {\n            EventLoop.readinessBlocked();'),
+        ('        if (!Microbot.isLoggedIn()) {\n            watchdogs.paused();', '        EventLoop.stage("checking login");\n        if (!Microbot.isLoggedIn()) {\n            watchdogs.paused();'),
+        ('            String why = setup.whileLoggedOut();', '            EventLoop.stage("waiting for login");\n            String why = setup.whileLoggedOut();'),
+        ('        if (SessionSetup.breakActive() || !ensureAccount() || setup.busy()) {', '        EventLoop.stage("checking break handler");\n        if (SessionSetup.breakActive()) { watchdogs.paused(); return; }\n        EventLoop.stage("waiting for account identity");\n        if (!ensureAccount()) { watchdogs.paused(); return; }\n        EventLoop.stage("waiting for camera/welcome setup");\n        if (setup.busy()) {'),
+        ('        BreakPreparation.Handle prep = breakPrep;\n        if (prep != null && prep.isRequested()) {', '        BreakPreparation.Handle prep = breakPrep;\n        EventLoop.stage("checking break preparation");\n        if (prep != null && prep.isRequested()) {'),
+        ('                prep.ready();\n                return;', '                EventLoop.stage("waiting for requested break");\n                prep.ready();\n                return;'),
+        ('        AccountSnapshot s = read();\n        int now = reader.getLastTick();\n        if (firstTick < 0) firstTick = now;', '        EventLoop.stage("reading account snapshot");\n        AccountSnapshot s = read();\n        int now = reader.getLastTick();\n        firstTick = EventLoop.rebaseFirstTick(now, firstTick);\n        EventLoop.settling(now, firstTick);'),
+        ('        sampleXp(s);\n        Set<Skill> protectedNow = choices().getProtectedSkills();', '        EventLoop.stage("account settled; sampling XP");\n        sampleXp(s);\n        EventLoop.stage("reading choices");\n        Set<Skill> protectedNow = choices().getProtectedSkills();'),
+        ('            watchdogs.arm(s, protectedNow);', '            EventLoop.stage("arming protected-skill watchdog");\n            watchdogs.arm(s, protectedNow);'),
+        ('        Optional<Outcome> w = watchdogs.check(s, activityKey());', '        EventLoop.stage("checking safety watchdogs");\n        Optional<Outcome> w = watchdogs.check(s, activityKey());'),
+        ('        if (current == null || !current.walking()) setup.hold();\n        if (current == null && !plan(s)) return;', '        if (current == null || !current.walking()) { EventLoop.stage("checking camera"); setup.hold(); }\n        if (current == null) { EventLoop.stage("planning next activity"); if (!plan(s)) return; }'),
+        ('        settle(a.tick(s), s);', '        EventLoop.stage("activity executing");\n        settle(a.tick(s), s);'),
+    ])
     modify(p/'run/Watchdogs.java', [('WildernessGuard.routeSafe(path, Rs2PathApi::isInWilderness)', 'net.runelite.client.plugins.microbot.accountstarter.RouteSafety.routeSafe(path, Rs2PathApi::isInWilderness)')])
     for name in ('FoodRunActivity','MudfootActivity','JonActivity','VoucherActivity'):
         f=p/'run'/f'{name}.java'
@@ -244,6 +259,62 @@ def patch(root):
         if marker not in text: raise ValueError(f'No tick method in {name}')
         text=text.replace(marker,'    public Outcome tick(AccountSnapshot s) {\n        long t=net.runelite.client.plugins.microbot.accountstarter.Performance.QUEST.begin();\n        try{return tickProfiled(s);}finally{net.runelite.client.plugins.microbot.accountstarter.Performance.QUEST.end(t);}\n    }\n    private Outcome tickProfiled(AccountSnapshot s) {',1)
         f.write_text(text,encoding='utf-8')
+    # Match the MBA_PRIMARY integration in tools/PatchJar.java for the reconstructed source.
+    f = p/'run/MudfootActivity.java'
+    text = f.read_text(encoding='utf-8')
+    text = replace(text, '    private volatile Step step;', '    private volatile Step step;\n    private int serverStatePlusOne;')
+    start = text.index('        if (qs == QuestState.NOT_STARTED && step != Step.START)')
+    end = text.index('        Outcome eat = eatIfLow(s);', start)
+    text = text[:start] + """        int state = QuestProgress.read();
+        if (state < 0) { net.runelite.client.plugins.microbot.accountstarter.EventLoop.stage("waiting for valid MBA_PRIMARY quest progress"); return Outcome.cont(); }
+        if (serverStatePlusOne != state + 1) {
+            QuestProgress.logTransition(serverStatePlusOne - 1, state);
+            serverStatePlusOne = state + 1;
+        }
+        if (step.ordinal() != QuestProgress.stage(state)) {
+            fought = false;
+            styleSet = false;
+            triedHarlan = false;
+            lastRead = "";
+            save(Step.values()[QuestProgress.stage(state)]);
+        }
+""" + text[end:]
+    text = replace(text, '        kitTries = 0;\n        switch (step) {', """        kitTries = 0;
+        if (!Rs2Dialogue.isInDialogue()) {
+            int last = QuestProgress.lootStage(state);
+            Set<Integer> drops = last == 3 ? RANGER_DROP : last == 4 ? MAGE_DROP : last == 5 ? WARRIOR_DROP : null;
+            if (drops != null && loot(drops)) return Outcome.cont();
+        }
+        switch (QuestProgress.route(state)) {
+            case 1: return weapon(s);
+            case 2: return talk("Mudfoot", MUDFOOT, WHERE_TO, null);
+            case 3: return talk("Mudfoot", RANGER_AT, WHERE_TO, null);
+            case 4: return talk("Mudfoot", MAGE_AT, WHERE_TO, null);
+            case 5: return talk("Mudfoot", WARRIOR_AT, WHERE_TO, null);
+            default: break;
+        }
+        if (QuestProgress.equipStabIfUnarmed(state)) return Outcome.cont();
+        if (WarriorPreparation.required(state) && WarriorPreparation.idle()) {
+            String reason = WarriorPreparation.prepare();
+            if (reason != null) return fail(reason);
+        }
+        switch (step) {""")
+    start = text.index('    private Outcome weapon(AccountSnapshot s) {')
+    end = text.index('    enum Style', start)
+    text = text[:start] + """    private Outcome weapon(AccountSnapshot s) {
+        return talk("Captain Harlan", HARLAN, List.of("So, about those thieves...", "Could I have a weapon for stabbing?", "Thanks. I'd best get going."), null);
+    }
+
+""" + text[end:]
+    text = replace(text, '        if (there && !lastRead.contains("all of those thieves")) save(Step.WARRIOR);', '        // Server progress determines recovery, not dialogue guesses.')
+    text = replace(text, '                save(after);', '                // Wait for server progress before moving to the next outlaw.')
+    text = replace(text, '        save(Step.values()[Math.min(step.ordinal() + 1, Step.values().length - 1)]);', '        // The server progress value is authoritative.')
+    start = text.index('        Rs2NpcModel npc = npc(name, at);', text.index('    private Outcome talk('))
+    end = text.index('        String read = converse(options);', start)
+    text = text[:start] + '        if (!Rs2Dialogue.isInDialogue()) {\n' + ''.join('    '+line if line.strip() else line for line in text[start:end].splitlines(keepends=True)) + '        }\n' + text[end:]
+    text = replace(text, 'if (magicKit && kitPending(s))', 'if (magicKit && step != Step.RANGER && kitPending(s))')
+    text = replace(text, 'if (!styleSet) {\n            String why = style(s, prefer);', 'if (step == Step.RANGER) {\n            String why = CombatStyle.ensureStab(choices.getProtectedSkills());\n            if (why != null) return fail(why);\n        } else if (!styleSet) {\n            String why = style(s, prefer);')
+    f.write_text(text, encoding='utf-8')
     for src in (ROOT/PACKAGE).rglob('*.java'):
         dst = p/src.relative_to(ROOT/PACKAGE)
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -252,7 +323,7 @@ def patch(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--archive', type=pathlib.Path, help='Optional local ZIP of the pinned upstream commit (otherwise download it).')
-    ap.add_argument('--output', type=pathlib.Path, default=ROOT/'AccountStarter-1.1.1-full-source.zip')
+    ap.add_argument('--output', type=pathlib.Path, default=ROOT/'AccountStarter-1.1.6-full-source.zip')
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='accountstarter-src-') as td:
         t=pathlib.Path(td)

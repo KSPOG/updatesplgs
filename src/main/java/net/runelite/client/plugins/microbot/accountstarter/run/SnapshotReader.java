@@ -5,6 +5,9 @@ import net.runelite.api.*;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
+import net.runelite.api.gameval.VarPlayerID;
+import net.runelite.api.gameval.VarbitID;
+import org.slf4j.LoggerFactory;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.accountstarter.StateChanges;
@@ -29,6 +32,8 @@ public final class SnapshotReader {
     private final StateChanges.Cache<Boolean> quest = new StateChanges.Cache<>();
     private int bankEpoch = -1, world = -1;
     private volatile int lastTick;
+    private int initialQuestProgress;
+    private boolean reportInitialQuest;
     private long bankRevision, session;
     private Map<Integer, Integer> bank = Map.of();
 
@@ -39,7 +44,11 @@ public final class SnapshotReader {
 
     public AccountSnapshot read(boolean bankKnown) {
         long t=Performance.SNAPSHOT.begin();
-        try{return Microbot.getClientThread().invoke(() -> readNow(Microbot.getClient(), bankKnown));}
+        try{
+            AccountSnapshot snapshot=Microbot.getClientThread().invoke(() -> readNow(Microbot.getClient(), bankKnown));
+            if(reportInitialQuest){reportInitialQuest=false;LoggerFactory.getLogger(SnapshotReader.class).info("Account Starter: initial MBA progress={} (quest state from account snapshot: {})",initialQuestProgress,snapshot.isMudfootToDo()?"unfinished":"finished");}
+            return snapshot;
+        }
         finally{Performance.SNAPSHOT.end(t);}
     }
 
@@ -53,6 +62,7 @@ public final class SnapshotReader {
             stats.clear(); inventory.clear(); equipment.clear(); progress.clear(); quest.clear();
             bank = Map.of(); bankEpoch = -1;
             session = currentSession; world = client.getWorld();
+            if(loggedIn){initialQuestProgress=client.getVarbitValue(VarbitID.MBA);reportInitialQuest=true;}
         }
         int tick = lastTick = client.getTickCount();
         Stats st = stats.get(tick, StateChanges.STATS, () -> new Stats(client));

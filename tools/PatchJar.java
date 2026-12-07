@@ -338,15 +338,64 @@ public final class PatchJar implements Opcodes {
             step.instructions.remove(p4);step.instructions.remove(p3);step.instructions.remove(p2);step.instructions.remove(p1);step.instructions.remove(n);removed++;
         }
         require(removed==1,"post-cycle delay missing");
-        int version=0; for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof LdcInsnNode && "1.0.2".equals(((LdcInsnNode)n).cst)) {((LdcInsnNode)n).cst="1.1.1";version++;}
+        int version=0; for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof LdcInsnNode && "1.0.2".equals(((LdcInsnNode)n).cst)) {((LdcInsnNode)n).cst="1.1.6";version++;}
         require(version==1,"version constant mismatch");
         MethodNode run=method(c,"run");
         AbstractInsnNode schedule=uniqueCall(run,"java/util/concurrent/ScheduledExecutorService","scheduleWithFixedDelay");
         AbstractInsnNode delay=prev(prev(schedule)), initial=prev(delay), runnable=prev(initial);
         require(delay instanceof LdcInsnNode && Long.valueOf(300).equals(((LdcInsnNode)delay).cst),"scheduler delay mismatch");
         run.instructions.insert(runnable,stat(P+"EventLoop","wrap","(Ljava/lang/Runnable;)Ljava/lang/Runnable;"));
-        ((LdcInsnNode)delay).cst=100L;
+        // Restore the upstream 300 ms cadence; retain the logging/profiling wrapper only.
+        instrumentStartup(c,step);
 
+    }
+    private static InsnList stage(String value) {
+        return ins(new LdcInsnNode(value),stat(P+"EventLoop","stage","(Ljava/lang/String;)V"));
+    }
+    private static void mark(MethodNode m,String owner,String name,String value) {
+        AbstractInsnNode call=uniqueCall(m,owner,name);
+        m.instructions.insertBefore(call,stage(value));
+    }
+    private static void instrumentStartup(ClassNode c,MethodNode step) {
+        mark(step,M+"Script","run","waiting for Microbot readiness (pause, human input, blocking event or game state)");
+        AbstractInsnNode readiness=uniqueCall(step,M+"Script","run");
+        AbstractInsnNode readinessBranch=next(readiness);
+        require(readinessBranch.getOpcode()==IFNE,"readiness branch");
+        step.instructions.insert(readinessBranch,stat(P+"EventLoop","readinessBlocked","()V"));
+        AbstractInsnNode firstRead=Arrays.stream(step.instructions.toArray()).filter(n->field(n,GETFIELD,"firstTick")).findFirst().orElseThrow();
+        AbstractInsnNode firstBranch=next(firstRead);
+        require(firstBranch.getOpcode()==IFGE,"first tick branch");
+        AbstractInsnNode firstWrite=next(next(next(firstBranch)));
+        require(field(firstWrite,PUTFIELD,"firstTick"),"first tick assignment");
+        step.instructions.insertBefore(prev(firstRead),ins(a(0),new VarInsnNode(ILOAD,2),a(0),get(SCRIPT,"firstTick","I"),stat(P+"EventLoop","rebaseFirstTick","(II)I"),put(SCRIPT,"firstTick","I")));
+        removeRange(step,prev(firstRead),firstWrite);
+        mark(step,M+"Microbot","isLoggedIn","checking login");
+        mark(step,P+"run/SessionSetup","whileLoggedOut","waiting for login");
+        mark(step,P+"run/SessionSetup","breakActive","checking break handler");
+        mark(step,SCRIPT,"ensureAccount","waiting for account identity");
+        mark(step,P+"run/SessionSetup","busy","waiting for camera/welcome setup");
+        mark(step,M+"breakhandler/BreakPreparation$Handle","isRequested","checking break preparation");
+        mark(step,M+"breakhandler/BreakPreparation$Handle","ready","waiting for requested break");
+        mark(step,SCRIPT,"read","reading account snapshot");
+        AbstractInsnNode settled=uniqueCall(step,P+"logic/LoopRules","settled");
+        // Original stack contains now, firstTick, snapshot. Leave it intact for the safety gate.
+        step.instructions.insertBefore(settled,ins(new VarInsnNode(ILOAD,2),a(0),get(SCRIPT,"firstTick","I"),stat(P+"EventLoop","settling","(II)V")));
+        mark(step,SCRIPT,"sampleXp","account settled; sampling XP");
+        mark(step,SCRIPT,"choices","reading choices");
+        mark(step,WATCHDOG,"arm","arming protected-skill watchdog");
+        mark(step,WATCHDOG,"check","checking safety watchdogs");
+        mark(step,P+"run/SessionSetup","hold","checking camera");
+        mark(step,SCRIPT,"plan","planning next activity");
+        mark(step,P+"run/Activity","tick","activity executing");
+        // The last state must identify actual execution rather than a stale startup gate.
+        MethodNode loop=method(c,"loop");
+        AbstractInsnNode detail=uniqueCall(loop,"java/lang/Exception","toString");
+        AbstractInsnNode start=detail;
+        for(int i=0;i<6;i++)start=prev(start);
+        require(start instanceof FieldInsnNode && ((FieldInsnNode)start).name.equals("log"),"loop error log anchor");
+        AbstractInsnNode end=next(detail);
+        loop.instructions.insertBefore(start,ins(new FieldInsnNode(GETSTATIC,SCRIPT,"log","Lorg/slf4j/Logger;"),new LdcInsnNode("Account Starter: loop error (full stack trace)"),a(1),iface("org/slf4j/Logger","warn","(Ljava/lang/String;Ljava/lang/Throwable;)V")));
+        removeRange(loop,start,end);
     }
     private static void patchWatchdogs(ClassNode c) {
         MethodNode tick=method(c,"onGameTick"); int removed=0,replaced=0;
@@ -380,6 +429,70 @@ public final class PatchJar implements Opcodes {
         }
         require(count==expected,c.name+" query count mismatch: "+count);
     }
+    private static void patchMudfoot(ClassNode c) {
+        String q=c.name, step=q+"$Step", sd="L"+step+";", progress=P+"run/QuestProgress";
+        String outcome="L"+OUT+";", talkDesc="(Ljava/lang/String;"+W+"Ljava/util/List;Ljava/lang/String;)"+outcome;
+        MethodNode tick=method(c,"tick"); int state=tick.maxLocals++, route=tick.maxLocals++;
+        c.fields.add(new FieldNode(ACC_PRIVATE,"serverStatePlusOne","I",null,null));
+        AbstractInsnNode eat=uniqueCall(tick,q,"eatIfLow");
+        // Remove the old START/MEET ordinal guesses. Keep the FINISHED branch intact.
+        AbstractInsnNode oldStart=null;
+        for(AbstractInsnNode n:tick.instructions.toArray()) if(field(n,GETSTATIC,"NOT_STARTED") && ((FieldInsnNode)n).owner.equals("net/runelite/api/QuestState")){oldStart=prev(n);break;}
+        require(oldStart!=null,"quest state heuristic");
+        removeRange(tick,oldStart,prev(prev(prev(eat))));
+        LabelNode valid=new LabelNode(), synced=new LabelNode(), logged=new LabelNode();
+        // Reconcile the saved ordinal with server progress before any activity or food/kit decisions.
+        tick.instructions.insertBefore(prev(prev(eat)),ins(stat(progress,"read","()I"),new VarInsnNode(ISTORE,state),new VarInsnNode(ILOAD,state),jump(IFGE,valid),new LdcInsnNode("waiting for valid MBA_PRIMARY quest progress"),stat(P+"EventLoop","stage","(Ljava/lang/String;)V"),stat(OUT,"cont","()"+outcome),op(ARETURN),valid,
+            a(0),get(q,"serverStatePlusOne","I"),new VarInsnNode(ILOAD,state),op(ICONST_1),op(IADD),jump(IF_ICMPEQ,logged),
+            a(0),get(q,"serverStatePlusOne","I"),op(ICONST_1),op(ISUB),new VarInsnNode(ILOAD,state),stat(progress,"logTransition","(II)V"),a(0),new VarInsnNode(ILOAD,state),op(ICONST_1),op(IADD),put(q,"serverStatePlusOne","I"),logged,
+            a(0),get(q,"step",sd),virt(step,"ordinal","()I"),new VarInsnNode(ILOAD,state),stat(progress,"stage","(I)I"),jump(IF_ICMPEQ,synced),
+            a(0),op(ICONST_0),put(q,"fought","Z"),a(0),op(ICONST_0),put(q,"styleSet","Z"),a(0),op(ICONST_0),put(q,"triedHarlan","Z"),a(0),new LdcInsnNode(""),put(q,"lastRead","Ljava/lang/String;"),
+            a(0),stat(step,"values","()["+sd),new VarInsnNode(ILOAD,state),stat(progress,"stage","(I)I"),op(AALOAD),virt(q,"save","("+sd+")V"),synced));
+        AbstractInsnNode switchStart=null;
+        for(AbstractInsnNode n:tick.instructions.toArray()) if(n instanceof FieldInsnNode && ((FieldInsnNode)n).name.startsWith("$SwitchMap$")){switchStart=n;break;}
+        require(switchStart!=null,"quest switch");
+        LabelNode noLoot=new LabelNode(), checkMage=new LabelNode(), checkWarrior=new LabelNode(), collect=new LabelNode(), noAction=new LabelNode(), notHarlan=new LabelNode(), notInitial=new LabelNode(), notRanger=new LabelNode(), notMage=new LabelNode();
+        // Post-fight loot stays eligible even if the server already advanced to the next stage.
+        InsnList pre=ins(stat(M+"util/dialogues/Rs2Dialogue","isInDialogue","()Z"),jump(IFNE,noLoot),new VarInsnNode(ILOAD,state),stat(progress,"lootStage","(I)I"),new VarInsnNode(ISTORE,route),
+            new VarInsnNode(ILOAD,route),op(ICONST_3),jump(IF_ICMPNE,checkMage),a(0),new FieldInsnNode(GETSTATIC,q,"RANGER_DROP","Ljava/util/Set;"),jump(GOTO,collect),
+            checkMage,new VarInsnNode(ILOAD,route),op(ICONST_4),jump(IF_ICMPNE,checkWarrior),a(0),new FieldInsnNode(GETSTATIC,q,"MAGE_DROP","Ljava/util/Set;"),jump(GOTO,collect),
+            checkWarrior,new VarInsnNode(ILOAD,route),op(ICONST_5),jump(IF_ICMPNE,noLoot),a(0),new FieldInsnNode(GETSTATIC,q,"WARRIOR_DROP","Ljava/util/Set;"),collect,virt(q,"loot","(Ljava/util/Set;)Z"),jump(IFEQ,noLoot),stat(OUT,"cont","()"+outcome),op(ARETURN),noLoot,
+            new VarInsnNode(ILOAD,state),stat(progress,"route","(I)I"),new VarInsnNode(ISTORE,route),new VarInsnNode(ILOAD,route),jump(IFEQ,noAction),
+            new VarInsnNode(ILOAD,route),op(ICONST_1),jump(IF_ICMPNE,notHarlan),a(0),a(1),virt(q,"weapon","(L"+P+"logic/AccountSnapshot;)"+outcome),op(ARETURN),
+            notHarlan,new VarInsnNode(ILOAD,route),op(ICONST_2),jump(IF_ICMPNE,notInitial),a(0),new LdcInsnNode("Mudfoot"),new FieldInsnNode(GETSTATIC,q,"MUDFOOT",W),new FieldInsnNode(GETSTATIC,q,"WHERE_TO","Ljava/util/List;"),op(ACONST_NULL),virt(q,"talk",talkDesc),op(ARETURN),
+            notInitial,new VarInsnNode(ILOAD,route),op(ICONST_3),jump(IF_ICMPNE,notRanger),a(0),new LdcInsnNode("Mudfoot"),new FieldInsnNode(GETSTATIC,q,"RANGER_AT",W),new FieldInsnNode(GETSTATIC,q,"WHERE_TO","Ljava/util/List;"),op(ACONST_NULL),virt(q,"talk",talkDesc),op(ARETURN),
+            notRanger,new VarInsnNode(ILOAD,route),op(ICONST_4),jump(IF_ICMPNE,notMage),a(0),new LdcInsnNode("Mudfoot"),new FieldInsnNode(GETSTATIC,q,"MAGE_AT",W),new FieldInsnNode(GETSTATIC,q,"WHERE_TO","Ljava/util/List;"),op(ACONST_NULL),virt(q,"talk",talkDesc),op(ARETURN),
+            notMage,a(0),new LdcInsnNode("Mudfoot"),new FieldInsnNode(GETSTATIC,q,"WARRIOR_AT",W),new FieldInsnNode(GETSTATIC,q,"WHERE_TO","Ljava/util/List;"),op(ACONST_NULL),virt(q,"talk",talkDesc),op(ARETURN),noAction);
+        LabelNode noEquip=new LabelNode();
+        pre.add(ins(new VarInsnNode(ILOAD,state),stat(progress,"equipStabIfUnarmed","(I)Z"),jump(IFEQ,noEquip),stat(OUT,"cont","()"+outcome),op(ARETURN),noEquip));
+        LabelNode warriorReady=new LabelNode(); int prepReason=tick.maxLocals++;
+        pre.add(ins(new VarInsnNode(ILOAD,state),stat(P+"run/WarriorPreparation","required","(I)Z"),jump(IFEQ,warriorReady),stat(P+"run/WarriorPreparation","idle","()Z"),jump(IFEQ,warriorReady),stat(P+"run/WarriorPreparation","prepare","()Ljava/lang/String;"),new VarInsnNode(ASTORE,prepReason),new VarInsnNode(ALOAD,prepReason),jump(IFNULL,warriorReady),a(0),new VarInsnNode(ALOAD,prepReason),virt(q,"fail","(Ljava/lang/String;)"+outcome),op(ARETURN),warriorReady));
+        tick.instructions.insertBefore(switchStart,pre);
+        // Ranger must use the exact Stab option, not just an XP-compatible melee style.
+        MethodNode fight=method(c,"fight");
+        AbstractInsnNode styleFlag=null;
+        for(AbstractInsnNode n:fight.instructions.toArray()) if(field(n,GETFIELD,"styleSet")){styleFlag=n;break;}
+        require(styleFlag!=null && next(styleFlag) instanceof JumpInsnNode,"quest style guard");
+        LabelNode ordinaryStyle=new LabelNode(), attackReady=((JumpInsnNode)next(styleFlag)).label, stabReady=new LabelNode();
+        int reason=fight.maxLocals++;
+        fight.instructions.insertBefore(prev(styleFlag),ins(a(0),get(q,"step",sd),new FieldInsnNode(GETSTATIC,step,"RANGER",sd),jump(IF_ACMPNE,ordinaryStyle),a(0),get(q,"choices","L"+P+"logic/Choices;"),virt(P+"logic/Choices","getProtectedSkills","()Ljava/util/Set;"),stat(P+"run/CombatStyle","ensureStab","(Ljava/util/Set;)Ljava/lang/String;"),new VarInsnNode(ASTORE,reason),new VarInsnNode(ALOAD,reason),jump(IFNULL,stabReady),a(0),new VarInsnNode(ALOAD,reason),virt(q,"fail","(Ljava/lang/String;)"+outcome),op(ARETURN),stabReady,jump(GOTO,attackReady),ordinaryStyle));
+        // Skip magic kit reloading during Ranger so the stab weapon can remain equipped.
+        AbstractInsnNode kitCall=uniqueCall(tick,q,"kitPending"); LabelNode ordinaryKit=new LabelNode(), kitDone=new LabelNode();
+        tick.instructions.insertBefore(kitCall,ins(a(0),get(q,"step",sd),new FieldInsnNode(GETSTATIC,step,"RANGER",sd),jump(IF_ACMPNE,ordinaryKit),op(POP),op(POP),op(ICONST_0),jump(GOTO,kitDone),ordinaryKit));
+        tick.instructions.insert(kitCall,kitDone);
+        // No local ordinal guesses may advance the saved stage; only the server value does.
+        body(method(c,"next"),ins(op(RETURN)));
+        for(String name:List.of("fight","finish")) {
+            MethodNode m=method(c,name); AbstractInsnNode save=uniqueCall(m,q,"save");
+            m.instructions.set(save,op(POP2));
+        }
+        // The Harlan conversation is required even if the account already has equipment.
+        body(method(c,"weapon"),ins(a(0),new LdcInsnNode("Captain Harlan"),new FieldInsnNode(GETSTATIC,q,"HARLAN",W),new LdcInsnNode("So, about those thieves..."),new LdcInsnNode("Could I have a weapon for stabbing?"),new LdcInsnNode("Thanks. I'd best get going."),new MethodInsnNode(INVOKESTATIC,"java/util/List","of","(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/List;",true),op(ACONST_NULL),virt(q,"talk",talkDesc),op(ARETURN)));
+        // When an expected quest conversation is already open, continue it instead of clicking again.
+        MethodNode talk=method(c,"talk"); AbstractInsnNode read=uniqueCall(talk,q,"converse"); LabelNode continueDialogue=new LabelNode();
+        talk.instructions.insertBefore(prev(prev(read)),continueDialogue);
+        talk.instructions.insert(ins(stat(M+"util/dialogues/Rs2Dialogue","isInDialogue","()Z"),jump(IFNE,continueDialogue)));
+    }
     private static void profileQuest(ClassNode c) {
         MethodNode m=method(c,"tick"); int slot=m.maxLocals; m.maxLocals+=2;
         String metric=P+"Performance";
@@ -393,7 +506,7 @@ public final class PatchJar implements Opcodes {
                 ClassNode c=new ClassNode(); new ClassReader(jar.getInputStream(jar.getJarEntry(name+".class"))).accept(c,ClassReader.EXPAND_FRAMES);
                 switch(name) { case COMBAT:patchCombat(c);break; case GATHER:patchGather(c);break;case SCRIPT:patchScript(c);break;case OVERLAY:patchOverlay(c);break;case WATCHDOG:patchWatchdogs(c);break;
                     case P+"run/FoodRunActivity":patchQuestQueries(c,6);profileQuest(c);break;
-                    case P+"run/MudfootActivity":patchQuestQueries(c,5);profileQuest(c);break;
+                    case P+"run/MudfootActivity":patchQuestQueries(c,5);patchMudfoot(c);profileQuest(c);break;
                     case P+"run/JonActivity":case P+"run/VoucherActivity":patchQuestQueries(c,1);profileQuest(c);break;
                     default:throw new AssertionError(name); }
                 ClassWriter writer=new ClassWriter(ClassWriter.COMPUTE_FRAMES|ClassWriter.COMPUTE_MAXS) { @Override protected ClassLoader getClassLoader() { return PatchJar.class.getClassLoader(); } };c.accept(writer);

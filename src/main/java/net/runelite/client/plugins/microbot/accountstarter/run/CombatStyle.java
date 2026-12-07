@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import net.runelite.api.*;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
@@ -59,6 +60,47 @@ public final class CombatStyle {
         return safe(a, protectedSkills, a == Action.RANGED_RAPID) ? null : "the combat style did not change to " + a;
     }
 
+    /** Exact Stab label, not merely the XP category. */
+    public static String ensureStab(Set<Skill> protectedSkills) {
+        if (!Rs2Tab.switchTo(InterfaceTab.COMBAT)) return "could not open combat tab for Stab";
+        int index = Microbot.getClientThread().runOnClientThreadOptional(() -> stabIndex(Microbot.getClient(), protectedSkills)).orElse(-1);
+        if (index < 0) {
+            for (int id : new int[]{ItemID.BRONZE_SWORD, ItemID.IRON_SWORD, ItemID.BRONZE_DAGGER, ItemID.IRON_DAGGER}) {
+                if (!net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment.isWearing(id) && net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.hasItem(id)) {
+                    if (!net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory.wield(id) || !Global.sleepUntil(() -> net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment.isWearing(id), 2400)) return "could not equip stab weapon";
+                    if (!Rs2Tab.switchTo(InterfaceTab.COMBAT)) return "could not reopen combat tab for Stab";
+                    index = Microbot.getClientThread().runOnClientThreadOptional(() -> stabIndex(Microbot.getClient(), protectedSkills)).orElse(-1);
+                    break;
+                }
+            }
+            if (index < 0) return "no safe Stab option on equipped weapon";
+        }
+        final int selected = index;
+        if (Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE) != selected) {
+            Rs2Widget.clickWidget(BUTTONS[selected]);
+            Global.sleepUntil(() -> Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE) == selected, 2400);
+        }
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Client c = Microbot.getClient();
+            return c.getVarpValue(VarPlayerID.COM_MODE) == selected && stabIndex(c, protectedSkills) == selected;
+        }).orElse(false) ? null : "Stab not confirmed";
+    }
+    private static int stabIndex(Client c, Set<Skill> protectedSkills) {
+        String[] labels = new String[LABELS.length];
+        for (int i=0;i<labels.length;i++) {
+            Widget w=c.getWidget(LABELS[i]);
+            labels[i]=w==null || w.isHidden() ? null : w.getText();
+        }
+        return stabIndex(labels, types(c), protectedSkills);
+    }
+    public static int stabIndex(String[] labels, String[] types, Set<Skill> protectedSkills) {
+        for (int i=0;i<Math.min(labels.length,types.length);i++) {
+            if (!"Stab".equalsIgnoreCase(labels[i])) continue;
+            for (Action a : new Action[]{Action.MELEE_ACCURATE, Action.MELEE_AGGRESSIVE, Action.MELEE_DEFENSIVE})
+                if (StyleResolver.safe(i, 0, types, a, protectedSkills)) return i;
+        }
+        return -1;
+    }
     public static boolean activeSafe(Action a, Set<Skill> protectedSkills) { return safe(a, protectedSkills, false); }
     private static boolean safe(Action a, Set<Skill> protectedSkills, boolean rapid) {
         long t=Performance.STYLE.begin();

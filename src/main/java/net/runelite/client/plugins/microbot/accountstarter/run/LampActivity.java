@@ -11,7 +11,8 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.client.plugins.microbot.accountstarter.logic.AccountSnapshot;
 import net.runelite.client.plugins.microbot.accountstarter.logic.ApPace;
 import net.runelite.client.plugins.microbot.accountstarter.logic.Choices;
-import net.runelite.client.plugins.microbot.util.Global;
+import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.accountstarter.model.ApTask;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
@@ -29,7 +30,9 @@ public final class LampActivity implements Activity {
     private Skill selected;
     private int carried = -1;
     private long deadline, nextClick;
-    private boolean cleared;
+    private boolean widgetSelected;
+    private int rubAttempts, xpBefore;
+    private boolean awaitingConsumption;
 
     public LampActivity(Choices choices, int lampId, String lampName,
                         Function<Map<Skill, Integer>, Optional<Skill>> pick, ApPace pace, Random random) {
@@ -45,62 +48,107 @@ public final class LampActivity implements Activity {
 
     @Override public Outcome tick(AccountSnapshot s) {
         int count = Rs2Inventory.count(lampId);
-        if (count == 0) return Outcome.done(lampName + " used");
         long now = activeMillis();
+        if (carried >= 0 && count < carried) {
+            int xp = liveXp(selected);
+            if (!awardVerified(lampId, xpBefore, xp, carried, count)) {
+                if (now < deadline) return Outcome.cont();
+                return Outcome.parked(lampName + " consumed but XP allocation to " + selected + " could not be verified");
+            }
+            log.info("Account Starter: {} consumed on {} (+{} XP)", lampName, selected, xp - xpBefore);
+        }
+        if (count == 0) return Outcome.done(lampName + " used");
         if (carried != count) {
-            if (carried > count) log.info("Account Starter: {} rubbed on {}", lampName, selected);
             carried = count;
             selected = pick.apply(s.getLevels()).orElse(null);
+            if (selected == null || choices.getProtectedSkills().contains(selected))
+                return Outcome.parked("the " + lampName + " has no chosen skill to go to");
+            xpBefore = liveXp(selected);
+            if (xpBefore < 0) { carried = -1; return Outcome.cont(); }
             deadline = now + 30_000;
             nextClick = 0;
+            rubAttempts = 0;
+            widgetSelected = awaitingConsumption = false;
+            log.info("Account Starter: lamp {}: selected skill {}, remaining {}", lampName, selected, count);
         }
         if (selected == null || choices.getProtectedSkills().contains(selected))
-            return Outcome.failed("the " + lampName + " has no chosen skill to go to");
-        if (now < nextClick && now < deadline) return Outcome.cont();
+            return Outcome.parked("the " + lampName + " has no chosen skill to go to");
+        if (now >= deadline) return Outcome.parked("could not use " + lampName + " on " + selected.getName() + "; rub attempts=" + rubAttempts);
+        if (now < nextClick) return Outcome.cont();
         String name = selected.getName();
+        int component = component(selected);
         String question = String.valueOf(Rs2Dialogue.getQuestion()).toLowerCase(Locale.ROOT);
         boolean confirmation = question.contains("are you sure") && question.contains("lamp");
         boolean selection = Rs2Dialogue.hasDialogueOption(name + ".", true) || Rs2Dialogue.hasDialogueOption(name, true);
         boolean more = Rs2Dialogue.hasDialogueOption("More options...", true);
-        if (now >= deadline) return Outcome.failed("could not use " + lampName + " on " + name + "; last question: " + question);
         nextClick = now + Math.max(650, pace.reactionMs(random));
         if (confirmation) {
             boolean matches = question.contains(name.toLowerCase(Locale.ROOT));
-            // Confirmation may already be open when a new activity starts. Never accept a different skill.
             if (Rs2Dialogue.hasDialogueOption(matches ? "Yes" : "No", false)) {
-                Rs2Dialogue.clickOption(matches ? "Yes" : "No", false);
+                if (Rs2Dialogue.clickOption(matches ? "Yes" : "No", false)) {
+                    awaitingConsumption = matches;
+                    widgetSelected = false;
+                    nextClick = now + 1500;
+                }
+            }
+        } else if (xpWindowOpen(component)) {
+            // Skill icons are graphical widgets; text search is not reliable. Select by packed component ID.
+            if (awaitingConsumption) return Outcome.cont();
+            if (!widgetSelected) {
+                if (component != -1 && Rs2Widget.isWidgetVisible(component) && Rs2Widget.clickWidget(component)) {
+                    widgetSelected = true;
+                    nextClick = now + 1000;
+                    log.info("Account Starter: lamp {}: clicked {} component {}", lampName, name, component);
+                }
+            } else if (Rs2Widget.isWidgetVisible(InterfaceID.Xpreward.CONFIRM)
+                    && Rs2Widget.clickWidget(InterfaceID.Xpreward.CONFIRM)) {
+                awaitingConsumption = true;
                 nextClick = now + 1500;
+                log.info("Account Starter: lamp {}: clicked confirmation for {}", lampName, name);
             }
-        } else if (xpWindowOpen()) {
-            int component = component(selected);
-            boolean clicked = Rs2Widget.clickWidget(name, Optional.of(InterfaceID.XPREWARD), 0, true)
-                    || (component != -1 && Rs2Widget.clickWidget(component));
-            if (clicked) {
-                Global.sleep((int) Math.min(500, pace.reactionMs(random)));
-                if (!Rs2Widget.clickWidget("Confirm", Optional.of(InterfaceID.XPREWARD), 0, false))
-                    Rs2Widget.clickWidget(InterfaceID.Xpreward.CONFIRM);
-                nextClick = activeMillis() + 1500;
-            }
+        } else if (awaitingConsumption) {
+            // No second Rub after confirmation; wait for both inventory and XP evidence.
+            return Outcome.cont();
         } else if (selection) {
             Rs2Dialogue.clickOption(Rs2Dialogue.hasDialogueOption(name + ".", true) ? name + "." : name, true);
         } else if (more) {
             Rs2Dialogue.clickOption("More options...", true);
-        } else if (!Rs2Dialogue.hasSelectAnOption()) {
-            if (!cleared && Rs2Dialogue.isInDialogue()) Dialogs.close();
-            cleared = true;
+        } else if (Rs2Dialogue.hasSelectAnOption() || Rs2Dialogue.isInDialogue()) {
+            // Do not close an unfamiliar skill menu or repeatedly rub into an open dialogue.
+            if (Rs2Dialogue.hasContinue()) Rs2Dialogue.clickContinue();
+        } else if (canRub(false, false, awaitingConsumption, rubAttempts)) {
+            widgetSelected = false;
+            rubAttempts++;
             Rs2Inventory.interact(lampId, "Rub");
-        } else if (!cleared) {
-            Dialogs.close();
-            cleared = true;
+            nextClick = now + 3500;
+            log.info("Account Starter: lamp {}: rub attempt {}", lampName, rubAttempts);
         }
         return Outcome.cont();
     }
 
+    public static boolean canRub(boolean rewardWindow, boolean dialogue, boolean awaitingConsumption, int attempts) {
+        return !rewardWindow && !dialogue && !awaitingConsumption && attempts < 2;
+    }
+
+    public static boolean awardVerified(int item, int before, int after, int oldCount, int count) {
+        int expected = item == ApTask.QUEST_LAMP_ID ? 500 : item == ApTask.LAMP_ID ? 150 : 1;
+        return before >= 0 && count < oldCount && (long)after - before >= (long)expected * (oldCount - count);
+    }
+
+    private static int liveXp(Skill skill) {
+        if (skill == null) return -1;
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> Microbot.getClient().getSkillExperience(skill)).orElse(-1);
+    }
+
     private static long activeMillis() { return ScriptPauseController.activeTimeNanos() / 1_000_000L; }
 
-    private static boolean xpWindowOpen() { return Rs2Widget.isWidgetVisible(InterfaceID.Xpreward.UNIVERSE); }
+    private static boolean xpWindowOpen(int component) {
+        return Rs2Widget.isWidgetVisible(InterfaceID.Xpreward.UNIVERSE)
+                || Rs2Widget.isWidgetVisible(InterfaceID.Xpreward.CONFIRM)
+                || (component != -1 && Rs2Widget.isWidgetVisible(component));
+    }
 
-    private static int component(Skill s) {
+    public static int component(Skill s) {
         switch (s) {
             case FISHING: return InterfaceID.Xpreward.FISHING;
             case WOODCUTTING: return InterfaceID.Xpreward.WOODCUTTING;
