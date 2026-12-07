@@ -1,0 +1,16 @@
+PASS: NPC availability, competition, death/despawn, exact attack confirmation, pending cancellation, timeout and fast-kill evidence.
+PASS: event/tick/session cache invalidation, 54 task Varbit constants, config invalidation and direct protected XP checks.
+Synthetic unchanged-state workload: 200 requests over 100 ticks -> 100 cache builds; client Skill enum count: 24
+PASS: native LiveScene membership, bounded collision window, wall-side validation, resource identity and scoped invalidation checks.
+Collision cells per centered unchanged-scene comparison: 10816 -> 4489 (58.49667159763314% fewer).
+PASS: 2000 randomized nearest-three equivalence and candidate preservation cases.
+Synthetic 64-candidate workload: 608 full-sort distance evaluations -> 64 bounded evaluations.
+PASS: 16 pending-state combinations, bounded deadlines, session cancellation and actual gather/combat transaction integration.
+PASS: focus retry cap, close transition and session cancellation.
+PASS: matching descriptor/config version 1.1.1; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.
+PASS: scheduler gate (20 -> 10 modeled loops/6s), route validation (1000 -> 100 predicate calls), style definitions (60 -> 6 enum/struct lookups), session invalidation and diagnostics fast path.
+2026-12-07 08:50:57 UTC [main] WARN  n.r.c.p.m.a.AccountPersonality - Account Starter: a personality file was unreadable, using a session-only personality
+PASS: 129 plugin classes loaded; descriptor, feather rules, focus mapping and personality continuity checks passed.
+PASS: JAR CRC integrity and unique entries.
+SHA-256: 31fd666f3fd1de8435c4893d9c2ac6b9791a15be55836902ca663cfeda15d638
+Live in-game testing: not performed.

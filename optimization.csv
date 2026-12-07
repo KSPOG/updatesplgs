@@ -1,0 +1,13 @@
+Operation,Scenario,v1.0.8,v1.1.0,Reduction_percent,Evidence
+Full script cycles,6 seconds unchanged state zero execution time,20,10,50,Synthetic scheduler gate test; additional lightweight 100 ms gate invocations not counted
+Wilderness predicate calls,10 identical routes of 100 tiles,1000,100,90,Synthetic route cache regression test; list equality comparisons remain
+Style enum/struct lookups,10 repeated reads of a four-style weapon category,60,6,90,Synthetic client proxy test; current style mode always read live
+Kit explicit sleepUntil call sites,Compiled Kit class,16,9,43.75,javap bytecode count; native helpers can block
+CombatStyle explicit sleepUntil call sites,Compiled CombatStyle class,2,1,50,javap bytecode count
+Defensive attack explicit sleepUntil call sites,Compiled Attackers class,1,0,100,javap bytecode count
+SessionSetup explicit sleepUntil call sites,Compiled SessionSetup class,1,0,100,javap bytecode count
+Combined selected explicit sleepUntil call sites,Kit CombatStyle Attackers SessionSetup,20,10,50,javap bytecode count
+Additional quest food reward voucher world-view query filters,Compiled activity classes,0,13,,javap bytecode count; coverage not CPU reduction
+Collision flag cells compared,Centered normal scene,4489,4489,0,Retained v1.0.6
+NPC candidate distance evaluations,Seeded 64-candidate list,64,64,0,Retained synthetic test
+Focus explicit sleepUntil call sites,Compiled FocusActivity class,0,0,0,Retained v1.0.8
