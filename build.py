@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the local v1.1.7 hotfix from the original plugin and client JARs."""
+"""Rebuild the local v1.1.8 hotfix from the original plugin and client JARs."""
 import argparse
 import hashlib
 import os
@@ -28,7 +28,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('original', type=pathlib.Path, help='Uploaded AccountStarterPlugin.jar (v1.0.2)')
     p.add_argument('client', type=pathlib.Path, help='Uploaded microbot-2.6.72.jar')
-    p.add_argument('-o', '--output', type=pathlib.Path, default=ROOT / 'AccountStarter-1.1.7.jar')
+    p.add_argument('-o', '--output', type=pathlib.Path, default=ROOT / 'AccountStarter-1.1.8.jar')
     a = p.parse_args(); original = a.original.resolve(); client = a.client.resolve(); output = a.output.resolve()
     if output in (original, client): raise SystemExit('Refusing to overwrite an input JAR')
     if sha(original) != BASE_SHA: raise SystemExit('Original plugin hash mismatch: use the exact supplied v1.0.2 JAR')

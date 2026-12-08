@@ -1,8 +1,16 @@
-# Account Starter 1.1.7 — Owned arrow and bone recovery
+# Account Starter 1.1.8 — Full-stack Magic rune restocking
 
 Unofficial update of irkedMATT's Account Starter v1.0.2 (chsami/Microbot-Hub, BSD-2-Clause). Upstream revision: `91225bb92fcff0c578874181eb454404c7d3e735`. Built against the supplied Microbot 2.6.72 client and verified as Java 11 classfiles.
 
-## New in 1.1.7
+## New in 1.1.8
+
+- Withdraw the entire bank stack for each required rune using the native `Rs2Bank.withdrawAll(int)` path and existing confirmed, item-mode transactions. This includes required runes already held above their estimated training quantities.
+- Continue training with one or more complete casts remaining. A rune-supply bank visit starts at zero usable casts if the bank can supply the spell (or has not yet been read). Food, inventory capacity and safety can still independently require banking.
+- Preserve the successfully selected F2P strike spell for the active combat activity and pass it to the bank kit. Exclude runes supplied by its equipped elemental staff; preserve that staff during supported active-spell restocking. If the required stock is unavailable, fall back to the existing planner/acquisition logic.
+- Use per-cast quantities rather than a ten-cast minimum for the rune planner. Noted runes cannot be cast directly. No new configuration toggle or dependency.
+- Verified nine compiled low-stock supply cases (1–9 remaining casts), zero-cast bank and depleted-bank fallback, staff discounts, stack selection, note handling and prior regression tests. Live bank clicks and game behavior are not tested.
+
+## Retained from 1.1.7
 
 - Recover player-owned arrows before starting another fight whenever **Pick up arrows** is enabled. Recognizes standard bronze through rune arrows and training arrows; the existing F2P item restrictions still apply. Uses the current setting, with the original activity setting as fallback when no config manager is available.
 - Recover owned bones and big bones whenever **Bury bones** is enabled and Prayer XP is permitted by the active choices. Retains protected-skill guards and existing bone-burying behavior.
@@ -45,7 +53,7 @@ Unofficial update of irkedMATT's Account Starter v1.0.2 (chsami/Microbot-Hub, BS
 
 ## Retained from 1.1.0–1.1.1
 
-- Recompiled `AccountStarterConfig` against the same `AccountStarterPlugin.version` constant as the descriptor. The settings description now displays **Version 1.1.7**. Original configuration keys remain unchanged.
+- Recompiled `AccountStarterConfig` against the same `AccountStarterPlugin.version` constant as the descriptor. The settings description now displays **Version 1.1.8**. Original configuration keys remain unchanged.
 - Shared combat loot allowlist: 23 standard/combination/special rune IDs and Energy potion(3) (3010) and Energy potion(4) (3008), in addition to coins, feathers, eligible bones and recovered arrows. Ownership, reachability, inventory capacity, positive quantity and members-item exclusions are retained. The item allowlist does not bypass the F2P restriction.
 - Kit banking and equipment use bounded, session-aware pending confirmations. Re-evaluate current inventory quantities before each bank withdrawal, check item mode again before withdrawing, protect retained items and noted-item rules, and avoid re-opening an already-open bank. Equipment and bank confirmation paths use the shared PendingAction class. Native banking and walking calls may still block internally; shop and tutor dialogue confirmation waits remain.
 - Batch live combat mode, defensive-autocast mode and weapon category checks; cache static style enum/struct definitions by client/session/category, never cache the player's current combat mode. Avoid duplicating native combat-tab confirmation.
@@ -61,7 +69,7 @@ Lamp skill/confirmation handling, focus Varbit verification and retry handling, 
 
 ## Installation
 
-Close Microbot; back up/remove the previous Account Starter JAR. Install `AccountStarter-1.1.7.jar` using your normal sideload process. Restart, enable only one version, and confirm the settings description and plugin descriptor both say 1.1.7. A Hub refresh can replace an unofficial local build.
+Close Microbot; back up/remove the previous Account Starter JAR. Install `AccountStarter-1.1.8.jar` using your normal sideload process. Restart, enable only one version, and confirm the settings description and plugin descriptor both say 1.1.8. A Hub refresh can replace an unofficial local build.
 
 ## Source and build
 
@@ -70,7 +78,7 @@ This ZIP includes all replacement Java sources, localized offline integration so
 With Python 3 and JDK 21:
 
 ```powershell
-python .\build.py C:\path\to\AccountStarterPlugin.jar C:\path\to\microbot-2.6.72.jar -o .\AccountStarter-1.1.7.jar
+python .\build.py C:\path\to\AccountStarterPlugin.jar C:\path\to\microbot-2.6.72.jar -o .\AccountStarter-1.1.8.jar
 ```
 
 To reconstruct conventional upstream Java sources from the pinned archive, run:
@@ -83,6 +91,6 @@ Or supply the pinned archive with `--archive C:\path\to\Microbot-Hub-91225bb92fc
 
 ## Verification and limitations
 
-See `verification.txt` and `optimization.csv`. The verified artifact contains 132 plugin classfiles, all major version 55, and passes the offline JVM, metadata, loot-rule, cache, route, pending-transaction and prior regression checks. Tests use synthetic data for state transitions; they do not prove live bank/widget interactions or real CPU/FPS/XP rates. Native WebWalker, certain bank helpers, quest and dialogue confirmations still have bounded synchronous waits. Their removal without live testing is not claimed. A real login/session and performance profile are required to establish full in-game correctness and determine whether further optimization is justified. No PR was created.
+See `verification.txt` and `optimization.csv`. The verified artifact contains 133 plugin classfiles, all major version 55, and passes the offline JVM, metadata, loot-rule, cache, route, pending-transaction and prior regression checks. Tests use synthetic data for state transitions; they do not prove live bank/widget interactions or real CPU/FPS/XP rates. Native WebWalker, certain bank helpers, quest and dialogue confirmations still have bounded synchronous waits. Their removal without live testing is not claimed. A real login/session and performance profile are required to establish full in-game correctness and determine whether further optimization is justified. No PR was created.
 
 The scheduler idle-cycle reduction from v1.1.0 is intentionally rolled back in v1.1.7. Reconstructed full upstream source requires the pinned archive; the supplied offline build script is the verified build path.

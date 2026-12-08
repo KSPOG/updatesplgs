@@ -158,6 +158,27 @@ def patch(root):
         ('LootRules.take(', 'LootRules.takeOrdinary('),
         ('Set<Integer> own = ownArrows(s);', 'Set<Integer> own = java.util.Collections.emptySet();'),
     ])
+    # v1.1.8: preserve the selected autocast spell and only restock at zero usable casts.
+    modify(p/'run/CombatActivity.java', [
+        ('    private boolean styleSet;', '    private boolean styleSet;\n    private Rs2CombatSpells activeSpell;'),
+        ('if (carried >= FIGHT_CASTS) return null;', 'if (carried >= 1) return null;'),
+        ('    private Rs2CombatSpells spell(AccountSnapshot s) {', '''    private Rs2CombatSpells spell(AccountSnapshot s) {
+        if (styleSet && activeSpell != null) return activeSpell;
+        activeSpell = RuneSupply.select(s, activeSpell, plannedSpell(s));
+        return activeSpell;
+    }
+
+    private Rs2CombatSpells plannedSpell(AccountSnapshot s) {'''),
+        ('        kit = newKit();\n        return Outcome.cont();', '        kit = newKit();\n        kit.preferSpell(activeSpell);\n        return Outcome.cont();'),
+        ('''        int casts = Integer.MAX_VALUE;
+        for (Map.Entry<Integer, Integer> e : GearPlan.cost(spell(s)).entrySet()) {
+            int staff = GearPlan.staffFor(e.getKey());
+            if (staff != 0 && s.getEquipment().containsKey(staff)) continue;
+            casts = Math.min(casts, runes.getOrDefault(e.getKey(), 0) / e.getValue());
+        }
+        return casts;''', '        return RuneSupply.usableCasts(s, spell(s), runes);'),
+    ])
+    modify(p/'logic/Needs.java', [('Math.max(per * GearPlan.MIN_CASTS, snap.owned(rune))', 'Math.max(per, snap.owned(rune))')])
     # Whenever upstream abandons its target, its pending attack must also be abandoned.
     import re
     combat_path = p/'run/CombatActivity.java'
@@ -330,7 +351,7 @@ def patch(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--archive', type=pathlib.Path, help='Optional local ZIP of the pinned upstream commit (otherwise download it).')
-    ap.add_argument('--output', type=pathlib.Path, default=ROOT/'AccountStarter-1.1.7-full-source.zip')
+    ap.add_argument('--output', type=pathlib.Path, default=ROOT/'AccountStarter-1.1.8-full-source.zip')
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='accountstarter-src-') as td:
         t=pathlib.Path(td)

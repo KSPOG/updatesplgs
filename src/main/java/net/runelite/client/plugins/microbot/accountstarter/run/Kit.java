@@ -19,6 +19,7 @@ import net.runelite.client.plugins.microbot.accountstarter.StateChanges;
 import net.runelite.client.plugins.microbot.accountstarter.logic.*;
 import net.runelite.client.plugins.microbot.accountstarter.model.ApTask;
 import net.runelite.client.plugins.microbot.util.Global;
+import net.runelite.client.plugins.microbot.util.magic.Rs2CombatSpells;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.shop.Rs2Shop;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
@@ -43,14 +44,16 @@ public final class Kit {
     private PendingAction<Predicate<AccountSnapshot>> pending;
     private String pendingReason;
     private BankPlan bank;
+    private Rs2CombatSpells preferredSpell;
+    public void preferSpell(Rs2CombatSpells spell) { preferredSpell=spell; }
     private static final class BankPlan {
         final long session=StateChanges.SESSION.revision();
-        final Set<Integer> wanted;
+        final Set<Integer> wanted, runeStacks;
         final List<Need> needs;
         final List<Integer> picks,extras;
         int operations;
-        BankPlan(Set<Integer> wanted,List<Need> needs,List<Integer> picks,List<Integer> extras) {
-            this.wanted=Set.copyOf(wanted);this.needs=List.copyOf(needs);this.picks=List.copyOf(picks);this.extras=List.copyOf(extras);
+        BankPlan(Set<Integer> wanted,List<Need> needs,List<Integer> picks,List<Integer> extras,Set<Integer> runeStacks) {
+            this.wanted=Set.copyOf(wanted);this.needs=List.copyOf(needs);this.picks=List.copyOf(picks);this.extras=List.copyOf(extras);this.runeStacks=Set.copyOf(runeStacks);
         }
     }
     public Kit(ApTask task,Choices choices,Supplier<AccountSnapshot> snapshots,ApPace pace,Random random) {
@@ -75,8 +78,18 @@ public final class Kit {
         }
         if(bank!=null) return continueBank(s);
         if(++steps>MAX_STEPS) return Outcome.parked("the kit did not finish in "+MAX_STEPS+" steps");
+        boolean active=task.skill()==Skill.MAGIC && RuneSupply.canRestock(s,preferredSpell);
+        final List<Need> effectiveNeeds=active?RuneSupply.activeNeeds(needs,s,preferredSpell):needs;
+        if(!active) preferredSpell=null;
+        Set<Integer> runeStacks=task.skill()==Skill.MAGIC?RuneSupply.stackIds(effectiveNeeds):Set.of();
         List<Need> fromBank=new ArrayList<>();
-        for(Need n:needs) {
+        for(Need n:effectiveNeeds) {
+            // Bank every required stack, even if the estimated training quantity is already carried.
+            if(task.skill()==Skill.MAGIC && RuneSupply.isRuneNeed(n)) {
+                int least=n.getLeast();
+                int owned=n.getAnyOf().stream().mapToInt(s::owned).sum();
+                if(!s.isBankKnown() || owned>=least) continue;
+            }
             if(carried(n,s)>=n.getQuantity()) continue;
             Resolution r=NeedResolver.resolve(n,s,false,0,id->0,1);
             switch(r.getKind()) {
@@ -86,7 +99,7 @@ public final class Kit {
                     if(n.getFree()==FreeSource.CATCH_AND_COOK) return Outcome.replan(r.getReason());
                     if(n.getFree()==FreeSource.HARLAN) return harlan(n);
                     if(n.getFree()==FreeSource.LOWE || n.getFree()==FreeSource.AUBURY)
-                        return shop(n,s,(int)needs.stream().filter(x->x.getFree()==n.getFree()).count());
+                        return shop(n,s,(int)effectiveNeeds.stream().filter(x->x.getFree()==n.getFree()).count());
                     return tutor(n,s);
                 default:
                     int owned=n.getAnyOf().stream().mapToInt(s::owned).sum();
@@ -94,16 +107,18 @@ public final class Kit {
             }
         }
         List<Integer> picks=LoopRules.gearPicks(task,s,choices),extras=new ArrayList<>(carryAlso.apply(s));
+        // Do not change the staff during restocking of a still-supported active spell.
+        if(active) GearPlan.bestWeapon(task.skill(),s).ifPresent(id->picks.remove(Integer.valueOf(id)));
         Set<Integer> wanted=new HashSet<>(keep);
         wanted.addAll(extras);wanted.addAll(NEVER_DEPOSIT);wanted.addAll(picks);
         if(burying()) wanted.addAll(LootRules.BONES);
-        needs.forEach(n->wanted.addAll(n.getAnyOf()));
+        effectiveNeeds.forEach(n->wanted.addAll(n.getAnyOf()));
         boolean deposit=needsDeposit(s,wanted,burying());
         boolean pickInBank=picks.stream().anyMatch(id->!s.getInventory().containsKey(id)&&!s.getEquipment().containsKey(id));
         boolean extraInBank=extrasMissing(extras,s.getInventory()).keySet().stream().anyMatch(s.getBank()::containsKey);
-        if(deposit || pickInBank || extraInBank || !fromBank.isEmpty()) {
+        if(deposit || pickInBank || extraInBank || !fromBank.isEmpty() || RuneSupply.bankHasStack(s,runeStacks)) {
             if(++bankTrips>MAX_BANK_TRIPS) return Outcome.parked("could not sort the kit at the bank");
-            bank=new BankPlan(wanted,fromBank,picks,extras);
+            bank=new BankPlan(wanted,fromBank,picks,extras,runeStacks);
             if(Rs2Bank.isOpen()) return continueBank(s);
             if(!Rs2Bank.walkToBankAndUseBank() && !Rs2Bank.isOpen()) return bankFailure("could not open a bank");
             return await(x->Rs2Bank.isOpen(),BANK_OPEN_MS,"could not open a bank");
@@ -136,6 +151,9 @@ public final class Kit {
         BankPlan plan=bank;
         if(plan.session!=StateChanges.SESSION.revision()) { bank=null; return Outcome.cont(); }
         if(!Rs2Bank.isOpen()) return bankFailure("bank closed before the kit was ready");
+        if(preferredSpell!=null && s.isBankKnown() && !RuneSupply.canRestock(s,preferredSpell)) {
+            preferredSpell=null;bank=null;return Outcome.cont();
+        }
         if(++plan.operations>MAX_STEPS) return bankFailure("bank transaction exceeded its operation limit");
         if(needsDeposit(s,plan.wanted,burying())) {
             react();
@@ -143,6 +161,7 @@ public final class Kit {
             return await(x->!needsDeposit(x,plan.wanted,burying()),3000,"could not deposit unwanted items");
         }
         // Recompute quantities from the latest inventory/equipment rather than the pre-walk snapshot.
+        for(int id:plan.runeStacks) if(Rs2Bank.hasItem(id)) return withdraw(id,1,true);
         for(Need n:plan.needs) {
             int missing=n.getQuantity()-carried(n,s);
             if(missing>0) for(int id:n.getAnyOf()) if(Rs2Bank.hasItem(id)) return withdraw(id,missing,false);

@@ -256,7 +256,40 @@ public final class PatchJar implements Opcodes {
             ret,stat(OUT,"cont","()L"+OUT+";"),op(ARETURN),ordinary));
         ((MethodInsnNode)uniqueCall(loot,P+"logic/LootRules","take")).name="takeOrdinary";
         body(method(c,"ownArrows"),ins(stat("java/util/Collections","emptySet","()Ljava/util/Set;"),op(ARETURN)));
+        patchRuneSupply(c);
 
+    }
+    private static void patchRuneSupply(ClassNode c) {
+        String snapshot="L"+P+"logic/AccountSnapshot;", spell="L"+M+"util/magic/Rs2CombatSpells;", helper=P+"run/RuneSupply", kit=P+"run/Kit";
+        c.fields.add(new FieldNode(ACC_PRIVATE,"activeSpell",spell,null,null));
+        MethodNode supplies=method(c,"supplies");
+        int threshold=0;
+        for(AbstractInsnNode n:supplies.instructions.toArray()) if(n instanceof IntInsnNode && n.getOpcode()==BIPUSH && ((IntInsnNode)n).operand==10) {
+            supplies.instructions.set(n,op(ICONST_1));threshold++;
+        }
+        require(threshold==1,"magic supply threshold mismatch");
+        // Keep the spell that was selected for autocast, including the last usable cast.
+        MethodNode planned=method(c,"spell");planned.name="plannedSpell";
+        MethodNode chosen=new MethodNode(ACC_PRIVATE,"spell","("+snapshot+")"+spell,null,null);
+        LabelNode choose=new LabelNode();
+        chosen.instructions.add(ins(a(0),get(COMBAT,"styleSet","Z"),jump(IFEQ,choose),a(0),get(COMBAT,"activeSpell",spell),jump(IFNULL,choose),a(0),get(COMBAT,"activeSpell",spell),op(ARETURN),choose,
+            a(0),a(1),a(0),get(COMBAT,"activeSpell",spell),a(0),a(1),virt(COMBAT,"plannedSpell","("+snapshot+")"+spell),
+            stat(helper,"select","("+snapshot+spell+spell+")"+spell),op(DUP_X1),put(COMBAT,"activeSpell",spell),op(ARETURN)));
+        c.methods.add(chosen);
+        body(method(c,"casts"),ins(a(1),a(0),a(1),virt(COMBAT,"spell","("+snapshot+")"+spell),a(2),
+            stat(helper,"usableCasts","("+snapshot+spell+"Ljava/util/Map;)I"),op(IRETURN)));
+
+        // Bank restocking uses the same selected spell, retaining the current staff where possible.
+        MethodNode bank=method(c,"bank");
+        AbstractInsnNode assign=Arrays.stream(bank.instructions.toArray()).filter(n->field(n,PUTFIELD,"kit")).findFirst().orElseThrow();
+        bank.instructions.insert(assign,ins(a(0),get(COMBAT,"kit","L"+kit+";"),a(0),get(COMBAT,"activeSpell",spell),virt(kit,"preferSpell","("+spell+")V")));
+    }
+    private static void patchNeeds(ClassNode c) {
+        MethodNode m=method(c,"lambda$runes$3"); int changed=0;
+        for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof IntInsnNode && n.getOpcode()==BIPUSH && ((IntInsnNode)n).operand==10) {
+            m.instructions.set(n,op(ICONST_1));changed++;
+        }
+        require(changed==1,"minimum rune supply mismatch");
     }
     private static void patchGather(ClassNode c) {
         c.fields.add(new FieldNode(ACC_PRIVATE,"resourceTile",W,null,null));
@@ -355,7 +388,7 @@ public final class PatchJar implements Opcodes {
             step.instructions.remove(p4);step.instructions.remove(p3);step.instructions.remove(p2);step.instructions.remove(p1);step.instructions.remove(n);removed++;
         }
         require(removed==1,"post-cycle delay missing");
-        int version=0; for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof LdcInsnNode && "1.0.2".equals(((LdcInsnNode)n).cst)) {((LdcInsnNode)n).cst="1.1.7";version++;}
+        int version=0; for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof LdcInsnNode && "1.0.2".equals(((LdcInsnNode)n).cst)) {((LdcInsnNode)n).cst="1.1.8";version++;}
         require(version==1,"version constant mismatch");
         MethodNode run=method(c,"run");
         AbstractInsnNode schedule=uniqueCall(run,"java/util/concurrent/ScheduledExecutorService","scheduleWithFixedDelay");
@@ -519,9 +552,9 @@ public final class PatchJar implements Opcodes {
     }
     public static void main(String[] args) throws Exception {
         try(JarFile jar=new JarFile(args[0])) {
-            for(String name:List.of(COMBAT,GATHER,SCRIPT,OVERLAY,WATCHDOG,P+"run/FoodRunActivity",P+"run/MudfootActivity",P+"run/JonActivity",P+"run/VoucherActivity")) {
+            for(String name:List.of(COMBAT,GATHER,SCRIPT,OVERLAY,WATCHDOG,P+"logic/Needs",P+"run/FoodRunActivity",P+"run/MudfootActivity",P+"run/JonActivity",P+"run/VoucherActivity")) {
                 ClassNode c=new ClassNode(); new ClassReader(jar.getInputStream(jar.getJarEntry(name+".class"))).accept(c,ClassReader.EXPAND_FRAMES);
-                switch(name) { case COMBAT:patchCombat(c);break; case GATHER:patchGather(c);break;case SCRIPT:patchScript(c);break;case OVERLAY:patchOverlay(c);break;case WATCHDOG:patchWatchdogs(c);break;
+                switch(name) { case COMBAT:patchCombat(c);break;case P+"logic/Needs":patchNeeds(c);break; case GATHER:patchGather(c);break;case SCRIPT:patchScript(c);break;case OVERLAY:patchOverlay(c);break;case WATCHDOG:patchWatchdogs(c);break;
                     case P+"run/FoodRunActivity":patchQuestQueries(c,6);profileQuest(c);break;
                     case P+"run/MudfootActivity":patchQuestQueries(c,5);patchMudfoot(c);profileQuest(c);break;
                     case P+"run/JonActivity":case P+"run/VoucherActivity":patchQuestQueries(c,1);profileQuest(c);break;

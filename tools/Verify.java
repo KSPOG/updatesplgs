@@ -30,6 +30,8 @@ import net.runelite.api.gameval.ItemID;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.config.ConfigInformation;
 import net.runelite.client.plugins.microbot.accountstarter.run.Kit;
+import net.runelite.client.plugins.microbot.accountstarter.run.RuneSupply;
+import net.runelite.client.plugins.microbot.util.magic.Rs2CombatSpells;
 import net.runelite.api.EnumComposition;
 import net.runelite.api.StructComposition;
 import net.runelite.api.EnumID;
@@ -309,7 +311,7 @@ public class Verify {
     static void consolidatedChecks() throws Exception {
         String descriptor=AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version();
         String info=AccountStarterConfig.class.getAnnotation(ConfigInformation.class).value();
-        check(descriptor.equals("1.1.7") && info.startsWith("<b>Version "+descriptor+"</b>"),"matching version metadata");
+        check(descriptor.equals("1.1.8") && info.startsWith("<b>Version "+descriptor+"</b>"),"matching version metadata");
         Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
         int[] runes={554,555,556,557,558,559,560,561,562,563,564,565,566,9075,21880,4694,4695,4696,4697,4698,4699,28929,30843};
         check(LootRules.RUNES.size()==runes.length,"rune allowlist size");
@@ -370,7 +372,7 @@ public class Verify {
         category.set(2);types.invoke(null,client);check(enums.get()==4&&structs.get()==8,"weapon category invalidates style lookup");
         StateChanges.SESSION.changed();types.invoke(null,client);check(enums.get()==6&&structs.get()==12,"style session invalidation");
         Performance.enabled(false);check(Performance.LOOP.begin()==0,"diagnostics disabled fast path");
-        System.out.println("PASS: matching descriptor/config version 1.1.7; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.");
+        System.out.println("PASS: matching descriptor/config version 1.1.8; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.");
         System.out.println("PASS: fixed-delay worker (20/20 invocations), tick baseline recovery, fatal-error propagation, route validation (1000 -> 100 predicate calls), style definitions (60 -> 6 enum/struct lookups), session invalidation and diagnostics fast path.");
     }
     private static void questProgressChecks() {
@@ -433,7 +435,52 @@ public class Verify {
         check(!LootRules.takeOrdinary(882,1,c,true) && !LootRules.takeOrdinary(526,1,c,false),"no duplicate path for recovery loot");
         System.out.println("PASS: "+cases+" recovery eligibility combinations; priority, disabled fast path, native SELF ownership, bounded retries, same-tile replacement, quantity change and ordinary loot isolation.");
     }
+    static void runeSupplyChecks() throws Exception {
+        var fire=Rs2CombatSpells.FIRE_STRIKE;
+        var wind=Rs2CombatSpells.WIND_STRIKE;
+        var air=GearPlan.AIR;var mind=GearPlan.MIND;var fireRune=GearPlan.FIRE;
+        var staff=Map.of(GearPlan.STAFF_FIRE,1);
+        check(RuneSupply.required(fire,staff).equals(Map.of(air,2,mind,1)),"fire staff supplies fire runes");
+        check(RuneSupply.required(fire,Map.of()).equals(Map.of(air,2,mind,1,fireRune,3)),"fire strike without elemental staff");
+        check(RuneSupply.required(wind,Map.of(GearPlan.STAFF_AIR,1)).equals(Map.of(mind,1)),"air staff supplies air");
+        for(int i=0;i<12;i++) {
+            var inv=Map.of(air,i*2,mind,i);
+            check(RuneSupply.casts(fire,staff,inv)==i,"cast threshold "+i);
+        }
+        AccountSnapshot one=AccountSnapshot.builder().levels(Map.of(Skill.MAGIC,13)).equipment(staff)
+            .inventory(Map.of(air,2,mind,1)).bank(Map.of(air,5000,mind,3000,fireRune,2000,GearPlan.EARTH,1000)).bankKnown(true).build();
+        check(RuneSupply.select(one,fire,wind)==fire,"keep active spell at one cast");
+        var other=new Need("food",Set.of(315),1,null,315,"food");
+        var planned=new Need("runes",Set.of(GearPlan.EARTH),100,null,GearPlan.EARTH,"earth");
+        var needs=RuneSupply.activeNeeds(List.of(other,planned),one,fire);
+        check(needs.contains(other)&&!needs.contains(planned),"active rune requirements replace only planned runes");
+        check(RuneSupply.stackIds(needs).equals(Set.of(air,mind)),"full stacks only for active spell, staff and unrelated runes excluded");
+        check(RuneSupply.bankHasStack(one,RuneSupply.stackIds(needs)),"restock even when inventory has enough");
+        var empty=one.toBuilder().inventory(Map.of(air,1,mind,1)).build();
+        check(RuneSupply.casts(fire,staff,empty.getInventory())==0 && RuneSupply.canRestock(empty,fire),"incomplete cast triggers available bank");
+        var exhausted=empty.toBuilder().bank(Map.of(fireRune,2000,GearPlan.EARTH,1000)).build();
+        check(!RuneSupply.canRestock(exhausted,fire)&&!RuneSupply.bankHasStack(exhausted,Set.of(air,mind)),"unrelated stock cannot trigger rune restocking");
+        var notes=one.toBuilder().notedInventory(Map.of(air,2)).build();
+        check(RuneSupply.usableCasts(notes,fire,notes.getInventory())==0,"noted runes cannot cast");
+        var knownEmpty=one.toBuilder().bank(Map.of()).build();
+        check(!RuneSupply.bankHasStack(knownEmpty,Set.of(air,mind)),"empty bank does not cause repeated bank visits");
+        check(RuneSupply.bankHasStack(knownEmpty.toBuilder().bankKnown(false).build(),Set.of(air,mind)),"unknown bank opened once");
+        // Exercise the final compiled CombatActivity.supplies directly with an active spell, not just the helper.
+        Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
+        var activity=new CombatActivity(ApTask.MAGIC_20,c,()->one,ApPace.draw(1),new Random(1),Habits.draw(1),1L,new java.util.concurrent.atomic.AtomicReference<>(),false);
+        var active=CombatActivity.class.getDeclaredField("activeSpell");active.setAccessible(true);active.set(activity,fire);
+        var style=CombatActivity.class.getDeclaredField("styleSet");style.setAccessible(true);style.setBoolean(activity,true);
+        var supplies=CombatActivity.class.getDeclaredMethod("supplies",AccountSnapshot.class);supplies.setAccessible(true);
+        for(int i=1;i<10;i++) check(supplies.invoke(activity,one.toBuilder().inventory(Map.of(air,i*2,mind,i)).build())==null,"compiled supply gate retains "+i+" casts");
+        check(((Outcome)supplies.invoke(activity,empty)).getKind()==Outcome.Kind.CONTINUE,"compiled zero-cast gate initiates restock");
+        var kitField=CombatActivity.class.getDeclaredField("kit");kitField.setAccessible(true);
+        var preferred=Kit.class.getDeclaredField("preferredSpell");preferred.setAccessible(true);
+        check(preferred.get(kitField.get(activity))==fire,"compiled bank method carries active spell to Kit");
+        check(((Outcome)supplies.invoke(activity,exhausted)).isReplan(),"empty required bank returns to acquisition planner");
+        System.out.println("PASS: rune costs and staff discounts, 12 cast-count cases, nine compiled low-stock supply cases, active spell preservation, full-stack IDs, note exclusion and empty-bank recovery.");
+    }
     public static void main(String[] args)throws Exception {
+        runeSupplyChecks();
         recoveryLootChecks();
         npcChecks();
         cacheChecks();
@@ -485,7 +532,7 @@ public class Verify {
                 }
             }
         }
-        check(AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version().equals("1.1.7"),"version");
+        check(AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version().equals("1.1.8"),"version");
         Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
         check(LootRules.take(ItemID.FEATHER,5,c,false),"feathers");
         check(!LootRules.take(ItemID.FEATHER,0,c,false),"zero feathers");

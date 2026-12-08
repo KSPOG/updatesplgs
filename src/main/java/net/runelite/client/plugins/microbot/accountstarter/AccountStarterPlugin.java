@@ -25,7 +25,7 @@ import javax.inject.Inject;
     enabledByDefault = false, isExternal = true
 )
 public class AccountStarterPlugin extends Plugin {
-    static final String version = "1.1.7";
+    static final String version = "1.1.8";
     static final String PREFIX = "<html>[<font color=#FF8FB1>irk</font>] ";
     @Inject private AccountStarterConfig config;
     @Inject private AccountStarterScript script;
