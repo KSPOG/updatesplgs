@@ -240,6 +240,23 @@ public final class PatchJar implements Opcodes {
         }
         require(changed == 1,"loot empty branch missing");
         patchPendingCombat(c);
+        // Dedicated recovery bypasses the previous per-kill cap and tile restrictions.
+        String recovery=P+"run/RecoveryLoot", recoveryDesc="L"+recovery+";", snapshot="L"+P+"logic/AccountSnapshot;";
+        c.fields.add(new FieldNode(ACC_PRIVATE|ACC_FINAL,"recoveryLoot",recoveryDesc,null,null));
+        MethodNode ctor=method(c,"<init>");
+        for(AbstractInsnNode n:ctor.instructions.toArray()) if(n.getOpcode()==RETURN)
+            ctor.instructions.insertBefore(n,ins(a(0),new TypeInsnNode(NEW,recovery),op(DUP),new MethodInsnNode(INVOKESPECIAL,recovery,"<init>","()V",false),put(COMBAT,"recoveryLoot",recoveryDesc)));
+        MethodNode run=method(c,"run");
+        AbstractInsnNode gate=Arrays.stream(run.instructions.toArray()).filter(n->field(n,GETFIELD,"lootUntil")).findFirst().orElseThrow();
+        LabelNode ordinary=new LabelNode(),ret=new LabelNode();
+        run.instructions.insertBefore(prev(gate),ins(a(0),get(COMBAT,"recoveryLoot",recoveryDesc),a(1),a(0),get(COMBAT,"choices","L"+P+"logic/Choices;"),
+            a(0),get(COMBAT,"pickUpArrows","Z"),a(0),get(COMBAT,"pace","L"+P+"logic/ApPace;"),a(0),get(COMBAT,"random","Ljava/util/Random;"),
+            virt(recovery,"recover","("+snapshot+"L"+P+"logic/Choices;ZL"+P+"logic/ApPace;Ljava/util/Random;)Z"),jump(IFEQ,ordinary),
+            a(0),get(COMBAT,"lootUntil","J"),op(LCONST_0),op(LCMP),jump(IFLE,ret),a(0),new VarInsnNode(LLOAD,3),new LdcInsnNode(4800L),op(LADD),put(COMBAT,"lootUntil","J"),
+            ret,stat(OUT,"cont","()L"+OUT+";"),op(ARETURN),ordinary));
+        ((MethodInsnNode)uniqueCall(loot,P+"logic/LootRules","take")).name="takeOrdinary";
+        body(method(c,"ownArrows"),ins(stat("java/util/Collections","emptySet","()Ljava/util/Set;"),op(ARETURN)));
+
     }
     private static void patchGather(ClassNode c) {
         c.fields.add(new FieldNode(ACC_PRIVATE,"resourceTile",W,null,null));
@@ -338,7 +355,7 @@ public final class PatchJar implements Opcodes {
             step.instructions.remove(p4);step.instructions.remove(p3);step.instructions.remove(p2);step.instructions.remove(p1);step.instructions.remove(n);removed++;
         }
         require(removed==1,"post-cycle delay missing");
-        int version=0; for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof LdcInsnNode && "1.0.2".equals(((LdcInsnNode)n).cst)) {((LdcInsnNode)n).cst="1.1.6";version++;}
+        int version=0; for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof LdcInsnNode && "1.0.2".equals(((LdcInsnNode)n).cst)) {((LdcInsnNode)n).cst="1.1.7";version++;}
         require(version==1,"version constant mismatch");
         MethodNode run=method(c,"run");
         AbstractInsnNode schedule=uniqueCall(run,"java/util/concurrent/ScheduledExecutorService","scheduleWithFixedDelay");

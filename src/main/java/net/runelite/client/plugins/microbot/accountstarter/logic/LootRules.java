@@ -12,6 +12,10 @@ public final class LootRules {
             ItemID.STEAMRUNE, ItemID.MISTRUNE, ItemID.DUSTRUNE, ItemID.SMOKERUNE, ItemID.MUDRUNE, ItemID.LAVARUNE,
             ItemID.SUNFIRERUNE, ItemID.AETHERRUNE);
     private LootRules() {}
+    /** RecoveryLoot owns arrow/bone recovery; keep ordinary loot rules unchanged. */
+    public static boolean takeOrdinary(int itemId, int quantity, Choices c, boolean ownArrow) {
+        return !BONES.contains(itemId) && take(itemId, quantity, c, false);
+    }
     public static boolean take(int itemId, int quantity, Choices c, boolean ownArrow) {
         if (quantity <= 0) return false;
         if (ownArrow || itemId == ItemID.COINS || itemId == ItemID.FEATHER || itemId == ItemID._4DOSE1ENERGY || itemId == ItemID._3DOSE1ENERGY || RUNES.contains(itemId)) return true;

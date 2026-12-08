@@ -309,7 +309,7 @@ public class Verify {
     static void consolidatedChecks() throws Exception {
         String descriptor=AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version();
         String info=AccountStarterConfig.class.getAnnotation(ConfigInformation.class).value();
-        check(descriptor.equals("1.1.6") && info.startsWith("<b>Version "+descriptor+"</b>"),"matching version metadata");
+        check(descriptor.equals("1.1.7") && info.startsWith("<b>Version "+descriptor+"</b>"),"matching version metadata");
         Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
         int[] runes={554,555,556,557,558,559,560,561,562,563,564,565,566,9075,21880,4694,4695,4696,4697,4698,4699,28929,30843};
         check(LootRules.RUNES.size()==runes.length,"rune allowlist size");
@@ -370,7 +370,7 @@ public class Verify {
         category.set(2);types.invoke(null,client);check(enums.get()==4&&structs.get()==8,"weapon category invalidates style lookup");
         StateChanges.SESSION.changed();types.invoke(null,client);check(enums.get()==6&&structs.get()==12,"style session invalidation");
         Performance.enabled(false);check(Performance.LOOP.begin()==0,"diagnostics disabled fast path");
-        System.out.println("PASS: matching descriptor/config version 1.1.6; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.");
+        System.out.println("PASS: matching descriptor/config version 1.1.7; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.");
         System.out.println("PASS: fixed-delay worker (20/20 invocations), tick baseline recovery, fatal-error propagation, route validation (1000 -> 100 predicate calls), style definitions (60 -> 6 enum/struct lookups), session invalidation and diagnostics fast path.");
     }
     private static void questProgressChecks() {
@@ -393,7 +393,48 @@ public class Verify {
         check(net.runelite.api.gameval.VarbitID.MBA==16779,"quest progress varbit");
         System.out.println("PASS: all 16 published quest stages, 16 no-follower routes, 4 follower-present routes, post-fight loot preservation, unknown-state safety and MBA varbit ID.");
     }
+    static void recoveryLootChecks() throws Exception {
+        var r = new net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot();
+        Class<?> type = r.getClass();
+        int[] arrows = {882,884,886,888,890,892,9706};
+        int cases = 0;
+        for (int id : new int[]{882,884,886,888,890,892,9706,526,532,995,556,3008}) {
+            for (int mask=0; mask<64; mask++) {
+                boolean owned=(mask&1)!=0, member=(mask&2)!=0, reachable=(mask&4)!=0, fits=(mask&8)!=0, a=(mask&16)!=0, b=(mask&32)!=0;
+                boolean arrow=java.util.Arrays.stream(arrows).anyMatch(x->x==id);
+                boolean expected=owned && !member && reachable && fits && ((arrow&&a)||((id==526||id==532)&&b));
+                check(net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.eligible(id,1,owned,member,reachable,fits,a,b)==expected,"recovery eligibility "+id+" "+mask);
+                cases++;
+            }
+        }
+        check(!net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.eligible(882,0,true,false,true,true,true,true),"zero quantity");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.priority(882,15)<net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.priority(526,0),"arrow priority");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.mayRetry(1,1,1),"retry once");
+        check(!net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.mayRetry(2,1,1),"same stack bounded");
+        check(net.runelite.client.plugins.microbot.accountstarter.run.RecoveryLoot.mayRetry(2,1,2),"changed stack eligible");
+        // Same ID/tile but new native object must not inherit another object's failed attempts.
+        var retry = type.getDeclaredMethod("retry",net.runelite.client.plugins.microbot.api.tileitem.models.Rs2TileItemModel.class);
+        var fail = type.getDeclaredMethod("failure",net.runelite.client.plugins.microbot.api.tileitem.models.Rs2TileItemModel.class);
+        retry.setAccessible(true);fail.setAccessible(true);
+        Map<String,Object> fields=new HashMap<>();fields.put("getId",526);fields.put("getQuantity",1);fields.put("getOwnership",net.runelite.api.TileItem.OWNERSHIP_SELF);
+        net.runelite.api.Tile tile=stub(net.runelite.api.Tile.class,Map.of("getWorldLocation",new net.runelite.api.coords.WorldPoint(3200,3200,0)));
+        var first = new net.runelite.client.plugins.microbot.api.tileitem.models.Rs2TileItemModel(tile,stub(net.runelite.api.TileItem.class,fields));
+        var second = new net.runelite.client.plugins.microbot.api.tileitem.models.Rs2TileItemModel(tile,stub(net.runelite.api.TileItem.class,new HashMap<>(fields)));
+        check(first.isOwned(),"native ownership SELF");
+        fail.invoke(r,first);check((Boolean)retry.invoke(r,first),"one failure still eligible");
+        fail.invoke(r,first);check(!(Boolean)retry.invoke(r,first),"two failures suppressed");
+        check((Boolean)retry.invoke(r,second),"distinct bone on same tile eligible");
+        fields.put("getQuantity",2);check((Boolean)retry.invoke(r,first),"quantity change re-enables stack");
+        fields.put("getOwnership",net.runelite.api.TileItem.OWNERSHIP_NONE);check(!first.isOwned(),"public arrows rejected");
+        fields.put("getOwnership",net.runelite.api.TileItem.OWNERSHIP_OTHER);check(!first.isOwned(),"other players' arrows rejected");
+        Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
+        check(!r.recover(AccountSnapshot.builder().build(),c,false,null,null),"disabled options do not read scene or dispatch");
+        check(LootRules.takeOrdinary(995,1,c,false) && LootRules.takeOrdinary(556,1,c,false) && LootRules.takeOrdinary(3008,1,c,false),"ordinary loot preserved");
+        check(!LootRules.takeOrdinary(882,1,c,true) && !LootRules.takeOrdinary(526,1,c,false),"no duplicate path for recovery loot");
+        System.out.println("PASS: "+cases+" recovery eligibility combinations; priority, disabled fast path, native SELF ownership, bounded retries, same-tile replacement, quantity change and ordinary loot isolation.");
+    }
     public static void main(String[] args)throws Exception {
+        recoveryLootChecks();
         npcChecks();
         cacheChecks();
         sceneChecks();
@@ -444,7 +485,7 @@ public class Verify {
                 }
             }
         }
-        check(AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version().equals("1.1.6"),"version");
+        check(AccountStarterPlugin.class.getAnnotation(PluginDescriptor.class).version().equals("1.1.7"),"version");
         Choices c=Choices.from(Preset.EVERYTHING,Map.of(),false,false,false);
         check(LootRules.take(ItemID.FEATHER,5,c,false),"feathers");
         check(!LootRules.take(ItemID.FEATHER,0,c,false),"zero feathers");

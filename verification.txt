@@ -1,3 +1,4 @@
+PASS: 768 recovery eligibility combinations; priority, disabled fast path, native SELF ownership, bounded retries, same-tile replacement, quantity change and ordinary loot isolation.
 PASS: NPC availability, competition, death/despawn, exact attack confirmation, pending cancellation, timeout and fast-kill evidence.
 PASS: event/tick/session cache invalidation, 54 task Varbit constants, config invalidation and direct protected XP checks.
 Synthetic unchanged-state workload: 200 requests over 100 ticks -> 100 cache builds; client Skill enum count: 24
@@ -7,21 +8,21 @@ PASS: 2000 randomized nearest-three equivalence and candidate preservation cases
 Synthetic 64-candidate workload: 608 full-sort distance evaluations -> 64 bounded evaluations.
 PASS: 16 pending-state combinations, bounded deadlines, session cancellation and actual gather/combat transaction integration.
 PASS: focus retry cap, close transition and session cancellation.
-2026-12-07 12:04:45 UTC [main] INFO  n.r.c.p.m.accountstarter.EventLoop - Account Starter: worker state: activity executing
-2026-12-07 12:04:45 UTC [main] ERROR n.r.c.p.m.accountstarter.EventLoop - Account Starter: scheduled worker failed at checking Microbot readiness
+2026-12-08 00:05:05 UTC [main] INFO  n.r.c.p.m.accountstarter.EventLoop - Account Starter: worker state: activity executing
+2026-12-08 00:05:05 UTC [main] ERROR n.r.c.p.m.accountstarter.EventLoop - Account Starter: scheduled worker failed at checking Microbot readiness
 java.lang.AssertionError: synthetic worker failure
 	at net.runelite.client.plugins.microbot.accountstarter.Verify.consolidatedChecks(Verify.java:341)
-	at net.runelite.client.plugins.microbot.accountstarter.Verify.main(Verify.java:403)
-2026-12-07 12:04:45 UTC [main] INFO  n.r.c.p.m.accountstarter.EventLoop - Account Starter: worker state: checking Microbot readiness
-PASS: matching descriptor/config version 1.1.6; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.
+	at net.runelite.client.plugins.microbot.accountstarter.Verify.main(Verify.java:444)
+2026-12-08 00:05:05 UTC [main] INFO  n.r.c.p.m.accountstarter.EventLoop - Account Starter: worker state: checking Microbot readiness
+PASS: matching descriptor/config version 1.1.7; 23 runes and Energy potion(3)/(4), preserved loot rules; bank mode, noted item and pending transaction tests.
 PASS: fixed-delay worker (20/20 invocations), tick baseline recovery, fatal-error propagation, route validation (1000 -> 100 predicate calls), style definitions (60 -> 6 enum/struct lookups), session invalidation and diagnostics fast path.
 PASS: all 16 published quest stages, 16 no-follower routes, 4 follower-present routes, post-fight loot preservation, unknown-state safety and MBA varbit ID.
 PASS: exact Stab selection, nonzero index, protected XP and no Slash fallback.
 PASS: warrior stage gating and magic attack equipment filtering.
 PASS: 10 live-client reward widget IDs, 32 synthetic rub-gate cases and 5 XP/inventory confirmation cases.
-2026-12-07 12:04:45 UTC [main] WARN  n.r.c.p.m.a.AccountPersonality - Account Starter: a personality file was unreadable, using a session-only personality
-PASS: 131 plugin classes loaded; descriptor, feather rules, focus mapping and personality continuity checks passed.
+2026-12-08 00:05:05 UTC [main] WARN  n.r.c.p.m.a.AccountPersonality - Account Starter: a personality file was unreadable, using a session-only personality
+PASS: 132 plugin classes loaded; descriptor, feather rules, focus mapping and personality continuity checks passed.
 
-PASS: final JAR CRC integrity, unique entries and 131 Java 11 plugin classfiles.
-SHA-256: a95ccb631b547bb8773f16189898b5d12a4538b4afc951777a955dda0feb1ea3
-Live quest/widget testing: not performed.
+PASS: final JAR CRC integrity, unique entries and 132 Java 11 plugin classfiles.
+SHA-256: 223777d7697ef2b47972b227d7f3fbcedf46ac4accc96e70f64ffe041be30f6e
+Live loot/quest/widget testing: not performed.

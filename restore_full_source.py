@@ -111,7 +111,7 @@ def patch(root):
 
     private boolean busy() {'''),
     ])
-    # v1.1.6: pending interactions use the same transaction deadlines as the offline build.
+    # v1.1.7: pending interactions use the same transaction deadlines as the offline build.
     pending_import = sup + '\nimport net.runelite.client.plugins.microbot.accountstarter.PendingAction;'
     modify(p/'run/CombatActivity.java', [
         (sup, pending_import),
@@ -150,6 +150,13 @@ def patch(root):
     }
 
     private Outcome attack(AccountSnapshot s, long now) {'''),
+    ])
+    # v1.1.7: independent arrow/bone recovery before ordinary post-kill looting.
+    modify(p/'run/CombatActivity.java', [
+        ('    private PendingAction<Integer> pendingLoot;', '    private final RecoveryLoot recoveryLoot = new RecoveryLoot();\n    private PendingAction<Integer> pendingLoot;'),
+        ('        if (lootUntil > now) {', '        if (recoveryLoot.recover(s, choices, pickUpArrows, pace, random)) {\n            if (lootUntil > 0) lootUntil = now + 4800;\n            return Outcome.cont();\n        }\n        if (lootUntil > now) {'),
+        ('LootRules.take(', 'LootRules.takeOrdinary('),
+        ('Set<Integer> own = ownArrows(s);', 'Set<Integer> own = java.util.Collections.emptySet();'),
     ])
     # Whenever upstream abandons its target, its pending attack must also be abandoned.
     import re
@@ -323,7 +330,7 @@ def patch(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--archive', type=pathlib.Path, help='Optional local ZIP of the pinned upstream commit (otherwise download it).')
-    ap.add_argument('--output', type=pathlib.Path, default=ROOT/'AccountStarter-1.1.6-full-source.zip')
+    ap.add_argument('--output', type=pathlib.Path, default=ROOT/'AccountStarter-1.1.7-full-source.zip')
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix='accountstarter-src-') as td:
         t=pathlib.Path(td)

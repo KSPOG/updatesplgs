@@ -42,7 +42,7 @@ public interface AccountStarterConfig extends Config {
     default boolean allowOptIn() { return false; }
     @ConfigItem(keyName = "buyAtVarrockShops", name = "Buy at Varrock shops", description = "When a Ranged or Magic task is short and the bank and Captain Harlan cannot cover it, walk to Varrock and buy arrows at Lowe's or runes at Aubury's with your coins.", section = SETUP_SECTION, position = 6)
     default boolean buyAtVarrockShops() { return true; }
-    @ConfigItem(keyName = "pickUpArrows", name = "Pick up arrows", description = "After a Ranged kill, pick up your own arrows near it so they last longer; off leaves them on the ground.", section = SETUP_SECTION, position = 7)
+    @ConfigItem(keyName = "pickUpArrows", name = "Pick up arrows", description = "Recover your own reachable arrows within 15 tiles before the next fight; off leaves them on the ground.", section = SETUP_SECTION, position = 7)
     default boolean pickUpArrows() { return true; }
     @ConfigItem(keyName = "doMudfoot", name = "Do Mudfoot's Big Adventure", description = "Once melee is done (Attack, Strength, Defence 10+), do this F2P quest before Ranged and Magic: it gives a bow, arrows, a staff, runes, 500 coins and four combat lamps.", section = SETUP_SECTION, position = 8)
     default boolean doMudfoot() { return true; }
